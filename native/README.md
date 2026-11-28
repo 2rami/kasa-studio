@@ -14,6 +14,8 @@ cmake --build native/build --parallel 3
 
 앱: `native/build/Kasa Studio Native.app`. 이 작업 환경에서는 기존 `kasapet-native/vendor`의 공식 SDK를 읽기만 하여 사용한다. 다른 위치에 설치했다면 CMake에 `-DCUBISM_SDK_ROOT=/SDK/경로`를 지정한다. SDK Core는 재배포 저장소에 복사하지 않는다.
 
+앱 아이콘의 원본은 `native/assets/AppIcon.png`다. 저장소 루트에서 `swift native/scripts/build-icon.swift "$PWD"`를 실행하면 macOS ICNS, iPhone의 불투명 PNG, Windows ICO를 다시 만든다.
+
 기본값은 30fps·2048px 텍스처와 Retina 렌더링이다. 작업실의 화질 설정에서 절전 1024px·화면 맞춤 2048px·고화질 4096px 및 60fps를 선택할 수 있다. 미리보기는 화면 배율에 맞춰, 펫은 640×1080으로 렌더링한다. 펫 창은 사용자가 켰을 때 만들고, 작업실과 모델·텍스처를 공유한다. 기존 사용자 펫의 프로세스와 설정은 변경하지 않는다.
 
 RVC 전용 화면에서는 사용하지 않는 아바타를 불러오거나 매 프레임 갱신하지 않는다. 펫을 켜거나 아바타 화면으로 이동하면 공식 SDK 모델을 준비한다. 펫을 켠 상태에서 작업실을 닫으면 펫은 계속 동작하며, 메뉴 막대의 `K`에서 작업실을 다시 열 수 있다.
