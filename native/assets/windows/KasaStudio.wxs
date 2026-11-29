@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <!-- UpgradeCode는 판이 바뀌어도 같아야 새 판이 이전 판을 대체한다. -->
+  <Product Id="*" Name="Kasa Studio" Language="1033" Version="$(var.Version)" Manufacturer="KASA" UpgradeCode="4847ABB7-0908-43BD-8552-12421720B710">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"/>
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Kasa Studio is already installed."/>
+    <MediaTemplate EmbedCab="yes"/>
+    <Icon Id="AppIcon.ico" SourceFile="$(var.Icon)"/>
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico"/>
+    <!-- 설치 목록의 InstallLocation으로 다른 프로그램이 실행 파일 위치를 찾는다. -->
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsFolder" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="Kasa Studio"/>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder"/>
+    </Directory>
+    <DirectoryRef Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="*">
+        <Shortcut Id="StudioShortcut" Name="Kasa Studio" Target="[INSTALLFOLDER]KasaStudio.exe" WorkingDirectory="INSTALLFOLDER"/>
+        <RegistryValue Root="HKCU" Key="Software\KASA\Kasa Studio" Name="installed" Type="integer" Value="1" KeyPath="yes"/>
+      </Component>
+    </DirectoryRef>
+    <Feature Id="Main" Level="1">
+      <ComponentGroupRef Id="AppFiles"/>
+      <ComponentRef Id="StartMenuShortcut"/>
+    </Feature>
+  </Product>
+</Wix>

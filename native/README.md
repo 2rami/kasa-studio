@@ -29,6 +29,8 @@ MinGW-w64(WinLibs, UCRT·POSIX 스레드)의 g++·CMake·Ninja와 공식 Cubism 
 
 결과는 `native\build-windows`의 `KasaStudio.exe`, `Live2DCubismCore.dll`, `Resources` 폴더다. 세 가지를 같은 폴더에 두고 실행한다. 설정은 `%APPDATA%\Kasa Studio Native`에 저장한다. 실행 파일 매니페스트는 프로세스 코드 페이지를 UTF-8로 지정해 한글 경로를 처리한다. ZIP 가져오기는 Windows에 기본으로 있는 libarchive(`archiveint.dll`)를 쓴다.
 
+배포용 설치 파일은 `.\native\scripts\package-windows.ps1 -Wix C:\wix314`로 만든다. WiX Toolset 3.14 바이너리가 필요하다. 결과는 `release\KasaStudio-<버전>-windows-x86_64.msi`이며, 관리자 승인 없이 사용자별로 `%LOCALAPPDATA%\Programs\Kasa Studio`에 설치한다. 예제 모델은 넣지 않는다.
+
 Windows판의 차이:
 
 - 웹캠 얼굴 추적은 아직 없다. Windows에는 Vision 같은 OS 얼굴 랜드마크 API가 없어서 아이폰 Kasa Face 입력을 기본으로 쓴다.
