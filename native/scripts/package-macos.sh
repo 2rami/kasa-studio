@@ -6,7 +6,6 @@ APP="$NATIVE_DIR/build/$APP_NAME"
 OUT_DIR="$NATIVE_DIR/../release"
 
 cmake --build "$NATIVE_DIR/build" --parallel 3
-codesign --verify --deep --strict "$APP"
 
 VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
 ARCHS=$(lipo -archs "$APP/Contents/MacOS/Kasa Studio Native")

@@ -83,6 +83,7 @@ private:
     struct Api; std::unique_ptr<Api> api_;
     void enqueue(std::function<Json()> work, std::function<void(Json)> done, std::function<void()> failed = {});
     void receiveObs(const Json& packet);
-    void refreshLive();
+    void refreshLive(bool background);
+    bool livePolling_ = false;
 };
 }

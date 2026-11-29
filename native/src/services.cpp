@@ -228,19 +228,25 @@ void Services::uploadRvc(const std::vector<std::string>& files) {
         return rvcInfo(httpJson(base(url) + "/info"));
     }, [this](Json result) { rvcBusy=false; rvc.info = result; log("RVC 모델을 빈 슬롯에 가져왔어요."); }, [this] { rvcBusy=false; rvc.connected=false; rvc.error=error; });
 }
-void Services::refreshLive() {
-    const auto url = config_.liveUrl; liveBusy=true; livePolled_ = now();
-    enqueue([url] { return liveInfo(httpJson(base(url) + "/state", "GET", "", {}, 3)); }, [this](Json result) { liveBusy=false; if (!live.connected) log("실시간 변환기에 연결했어요."); live.info = result; live.connected = true; liveStartDeadline_ = 0; },
+void Services::refreshLive(bool background) {
+    // 1초마다 도는 상태 확인이 liveBusy를 켜면 그때마다 조작부가 잠겨 화면이 깜빡인다.
+    bool& flag = background ? livePolling_ : liveBusy;
+    const auto url = config_.liveUrl; flag=true; livePolled_ = now();
+    enqueue([url] { return liveInfo(httpJson(base(url) + "/state", "GET", "", {}, 3)); }, [this, &flag, background](Json result) {
+        flag=false;
+        // 사용자가 누른 요청이 진행 중이면 그 응답이 더 새 상태이므로 묵은 확인 결과로 덮지 않는다.
+        if (background && liveBusy) return;
+        if (!live.connected) log("실시간 변환기에 연결했어요."); live.info = result; live.connected = true; liveStartDeadline_ = 0; },
         // 방금 띄운 변환기는 모델을 읽는 몇 초 동안 응답이 없다. 그동안의 실패는 알리지 않는다.
-        [this] { liveBusy=false; live.connected=false; if (liveStarting()) error.clear(); });
+        [this, &flag] { flag=false; live.connected=false; if (liveStarting()) error.clear(); });
 }
 void Services::connectLive() {
     if (liveBusy) return;
     if (!serviceUrlValid(config_.liveUrl)) { error = "변환기 주소를 확인해 주세요."; return; }
-    save(); refreshLive();
+    save(); refreshLive(false);
 }
 bool Services::liveStarting() const { return now() < liveStartDeadline_; }
-void Services::pollLive() { if (!liveBusy && now() - livePolled_ >= 1 && (live.connected || liveStarting())) refreshLive(); }
+void Services::pollLive() { if (!liveBusy && !livePolling_ && now() - livePolled_ >= 1 && (live.connected || liveStarting())) refreshLive(true); }
 void Services::launchLive() {
     if (live.connected || liveStarting()) return;
     if (config_.liveLauncher.empty() || !fs::is_regular_file(fs::path(config_.liveLauncher))) { error = "변환기 실행 파일을 먼저 골라 주세요."; return; }

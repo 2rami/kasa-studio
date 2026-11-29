@@ -23,7 +23,10 @@ guard let input = CGImageSourceCreateWithURL(source as CFURL, nil),
     throw IconError.invalidSource
 }
 
-func render(_ size: Int, opaque: Bool = false) throws -> Data {
+// macOS 아이콘은 1024 캔버스 안 824 크기로 그리는 것이 규격이다. 가득 채우면 Dock에서 다른 앱보다 크게 보인다.
+let macContentScale = 824.0 / 1024.0
+
+func render(_ size: Int, opaque: Bool = false, contentScale: Double = 1) throws -> Data {
     let alpha: CGImageAlphaInfo = opaque ? .noneSkipLast : .premultipliedLast
     let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
     let rect = CGRect(x: 0, y: 0, width: size, height: size)
@@ -37,7 +40,8 @@ func render(_ size: Int, opaque: Bool = false) throws -> Data {
         canvas.fill(rect)
     }
     canvas.interpolationQuality = .high
-    canvas.draw(image, in: rect)
+    let margin = Double(size) * (1 - contentScale) / 2
+    canvas.draw(image, in: rect.insetBy(dx: margin, dy: margin))
     let data = NSMutableData()
     guard let rendered = canvas.makeImage(),
           let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
@@ -83,8 +87,8 @@ func macIcon() throws -> Data {
     try disk.createDirectory(at: iconset, withIntermediateDirectories: true)
     defer { try? disk.removeItem(at: work) }
     for size in [16, 32, 128, 256, 512] {
-        try render(size).write(to: iconset.appendingPathComponent("icon_\(size)x\(size).png"))
-        try render(size * 2).write(to: iconset.appendingPathComponent("icon_\(size)x\(size)@2x.png"))
+        try render(size, contentScale: macContentScale).write(to: iconset.appendingPathComponent("icon_\(size)x\(size).png"))
+        try render(size * 2, contentScale: macContentScale).write(to: iconset.appendingPathComponent("icon_\(size)x\(size)@2x.png"))
     }
     let output = work.appendingPathComponent("AppIcon.icns")
     let converter = Process()
