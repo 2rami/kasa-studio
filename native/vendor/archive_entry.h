@@ -43,7 +43,11 @@
 #include <stdint.h>
 #include <time.h>
 
+#ifdef __APPLE__
 #include <os/availability.h>
+#elif !defined(API_DEPRECATED)
+#define API_DEPRECATED(...)
+#endif
 
 #if defined(_WIN32) && !defined(__CYGWIN__)
 #include <windows.h>

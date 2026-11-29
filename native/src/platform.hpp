@@ -30,8 +30,20 @@ std::string dataDirectory();
 std::string pickFile(const std::string& title, const std::vector<std::string>& extensions);
 void copyText(const std::string& text);
 void openUrl(const std::string& url);
+// 스크립트 파일 하나를 창 없이 따로 띄운다. 앱이 꺼져도 그 프로세스는 남는다.
+bool launch(const std::string& file);
 std::string sha256Base64(const std::string& text);
 std::string randomToken();
+std::string hostName();
+class ServiceAdvertiser {
+public:
+    ServiceAdvertiser(); ~ServiceAdvertiser();
+    // status는 시스템 콜백 스레드에서 불릴 수 있다. 빈 문자열이면 알림 성공이다.
+    void publish(const std::string& type, const std::string& name, int port, const std::string& ipv4, const std::map<std::string, std::string>& txt, std::function<void(std::string)> status);
+    void stop();
+private:
+    struct Impl; std::shared_ptr<Impl> impl_;
+};
 void configurePet(GLFWwindow* window);
 void petCaption(GLFWwindow* window, const std::string& text);
 void installMenu(std::function<void(int)> action);

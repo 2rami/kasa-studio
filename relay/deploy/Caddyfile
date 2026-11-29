@@ -14,7 +14,7 @@
     }
 }
 
-face.debimarlene.com {
+face.debimarlene.com, face.kasa.page {
     bind 127.0.0.1
     tls {
         issuer acme {

@@ -1,26 +1,23 @@
-#import <Foundation/Foundation.h>
 #include "tracking.hpp"
+#include <cctype>
 #include <deque>
 #include <fstream>
 
-@interface StudioFacePublisher : NSObject<NSNetServiceDelegate> {
-@public std::function<void(bool)> status;
-}
-@end
-@implementation StudioFacePublisher
-- (void)netServiceDidPublish:(NSNetService*)sender {if(status)status(true);}
-- (void)netService:(NSNetService*)sender didNotPublish:(NSDictionary<NSString*,NSNumber*>*)error {if(status)status(false);}
-@end
-
 namespace studio {
 namespace {
-NSString* ns(const std::string& value) { return [NSString stringWithUTF8String:value.c_str()]; }
 bool hex(const std::string& value,size_t length) { return value.size()==length&&value.find_first_not_of("0123456789abcdef")==std::string::npos; }
+std::string encode(const std::string& value) {
+    static const char* digits="0123456789ABCDEF"; std::string result;
+    for (unsigned char c:value) {
+        if (std::isalnum(c)||c=='-'||c=='.'||c=='_'||c=='~'||c==':'||c=='/'||c=='@') result+=static_cast<char>(c);
+        else { result+='%'; result+=digits[c>>4]; result+=digits[c&15]; }
+    }
+    return result;
+}
 }
 struct PhoneLink::Impl {
-    std::string room,key,code,url="wss://face.debimarlene.com/socket";
-    NSNetService* service=nil;
-    StudioFacePublisher* publisher=nil;
+    std::string room,key,code,url="wss://face.kasa.page/socket";
+    platform::ServiceAdvertiser advertiser;
     platform::Socket socket;
     bool requested=false; double reconnectAt=0,ackAt=0;
     mutable std::mutex mutex;
@@ -46,16 +43,11 @@ std::string PhoneLink::code() const { return impl_->code; }
 void PhoneLink::start(int port) {
     stop(); auto self=impl_; self->requested=true;
     if (!std::getenv("KASA_FACE_NO_DISCOVERY")) {
-        @autoreleasepool {
-            NSString* name=NSHost.currentHost.localizedName ?: NSProcessInfo.processInfo.hostName;
-            self->service=[[NSNetService alloc] initWithDomain:@"local." type:@"_kasaface._udp." name:[name substringToIndex:MIN(name.length,50)] port:port];
-            self->service.includesPeerToPeer=YES;
-            self->publisher=[[StudioFacePublisher alloc] init];auto weak=std::weak_ptr<Impl>(self);
-            self->publisher->status=[weak](bool published){if(auto current=weak.lock()){std::lock_guard lock(current->mutex);current->state.advertised=published;current->state.discoveryError=published?"":"시스템 설정에서 로컬 네트워크 접근을 확인해 주세요.";}};
-            self->service.delegate=self->publisher;
-            [self->service setTXTRecordData:[NSNetService dataFromTXTRecordDictionary:@{@"v":[@"1" dataUsingEncoding:NSUTF8StringEncoding],@"room":[ns(self->room) dataUsingEncoding:NSUTF8StringEncoding],@"code":[ns(self->code) dataUsingEncoding:NSUTF8StringEncoding]}]];
-            [self->service publish];
-        }
+        const auto addresses=FaceTracker::addresses();
+        auto weak=std::weak_ptr<Impl>(self);
+        self->advertiser.publish("_kasaface._udp",platform::hostName(),port,addresses.empty()?"":addresses.front(),{{"v","1"},{"room",self->room},{"code",self->code}},[weak](std::string error){
+            if(auto current=weak.lock()){std::lock_guard lock(current->mutex);current->state.advertised=error.empty();current->state.discoveryError=error;}
+        });
     }
     self->reconnectAt=0;update();
 }
@@ -84,17 +76,15 @@ void PhoneLink::update() {
     self->socket.send(Json({{"room",self->room},{"key",self->key},{"role","host"}}).dump());
 }
 void PhoneLink::stop() {
-    auto self=impl_;self->requested=false;self->socket.close();
-    self->service.delegate=nil;[self->service stop];self->service=nil;self->publisher=nil;
+    auto self=impl_;self->requested=false;self->socket.close();self->advertiser.stop();
     std::lock_guard lock(self->mutex);self->state={};self->inbox.clear();
 }
 PhoneLinkState PhoneLink::snapshot() const {std::lock_guard lock(impl_->mutex);return impl_->state;}
 std::string PhoneLink::connectionUrl(int port) const {
-    @autoreleasepool {
-        auto self=impl_;const auto addresses=FaceTracker::addresses();
-        NSURLComponents* components=[[NSURLComponents alloc] init];components.scheme=@"kasaface";components.host=@"connect";
-        components.queryItems=@[[NSURLQueryItem queryItemWithName:@"host" value:ns(addresses.empty()?"":addresses.front())],[NSURLQueryItem queryItemWithName:@"port" value:ns(std::to_string(port))],[NSURLQueryItem queryItemWithName:@"code" value:ns(self->code)],[NSURLQueryItem queryItemWithName:@"room" value:ns(self->room)],[NSURLQueryItem queryItemWithName:@"key" value:ns(self->key)],[NSURLQueryItem queryItemWithName:@"relay" value:ns(self->url)],[NSURLQueryItem queryItemWithName:@"name" value:NSHost.currentHost.localizedName ?: NSProcessInfo.processInfo.hostName]];
-        return components.string.UTF8String;
-    }
+    auto self=impl_;const auto addresses=FaceTracker::addresses();
+    const std::pair<const char*,std::string> items[]={{"host",addresses.empty()?"":addresses.front()},{"port",std::to_string(port)},{"code",self->code},{"room",self->room},{"key",self->key},{"relay",self->url},{"name",platform::hostName()}};
+    std::string result="kasaface://connect?";
+    for (const auto& [name,value]:items) { if (result.back()!='?') result+='&'; result+=name; result+='='; result+=encode(value); }
+    return result;
 }
 }

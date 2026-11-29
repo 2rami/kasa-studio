@@ -7,9 +7,16 @@
 #include <thread>
 
 using namespace studio;
+static void setVariable(const char* name,const char* value) {
+#ifdef _WIN32
+    _putenv_s(name,value);
+#else
+    setenv(name,value,1);
+#endif
+}
 int main(int argc,char** argv) {
     if(argc!=2)return 2;
-    setenv("KASA_FACE_RELAY_URL",argv[1],1);setenv("KASA_FACE_NO_DISCOVERY","1",1);
+    setVariable("KASA_FACE_RELAY_URL",argv[1]);setVariable("KASA_FACE_NO_DISCOVERY","1");
     PhoneLink link;link.start(4782);
     auto wait=[&](const char* phase,auto condition){const auto deadline=now()+15;while(!condition()&&now()<deadline){link.update();platform::drainEvents();std::this_thread::sleep_for(std::chrono::milliseconds(10));}if(!condition()){std::cerr<<phase<<": "<<link.snapshot().error<<'\n';std::exit(1);}};
     wait("host ready",[&]{return link.snapshot().online;});

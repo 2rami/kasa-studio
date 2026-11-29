@@ -1,5 +1,6 @@
 #include "services.hpp"
 #include "httplib.h"
+#include "test_zip.hpp"
 #include <atomic>
 #include <cassert>
 #include <fstream>
@@ -53,6 +54,15 @@ int main() {
                 socket.send(Json({{"op",7},{"d",{{"requestType",type},{"requestId",data.at("requestId")},{"requestStatus",{{"result",true},{"code",100}}},{"responseData",response}}}}).dump());
             }
         }, [](const std::vector<std::string>&) { return std::string("obswebsocket.json"); });
+        Json liveState = {{"engine","kasa-live"},{"running",false},{"status","멈춤"},{"latency_ms",0},{"knobs",{{"semitones",0.0}}},{"sliders",Json::array({{{"key","semitones"},{"label","음높이"},{"min",-12},{"max",12},{"step",0.5},{"unit","반음"},{"hint",""}}})},{"devices",{{"input",Json::array({{{"index",1},{"name","마이크"}}})},{"output",Json::array({{{"index",4},{"name","헤드폰"}}})}}},{"input",1},{"output",4},{"monitor",-1}};
+        std::atomic<bool> liveUp{false};
+        peer.server.Get("/live/state", [&](const auto&,auto& response) { if (!liveUp) { response.status=503; return; } std::lock_guard lock(mutex); response.set_content(liveState.dump(),"application/json"); });
+        peer.server.Post(R"(/live/(set|device|start|stop))", [&](const auto& request,auto& response) {
+            std::lock_guard lock(mutex); const std::string verb=request.matches[1]; const auto body=Json::parse(request.body);
+            if (verb=="start"&&liveState["output"]==9) { response.set_content("{\"status\":\"ERROR\",\"msg\":\"장치를 열 수 없어요.\"}","application/json"); return; }
+            if (verb=="set") liveState["knobs"].update(body); else if (verb=="device") liveState.update(body); else liveState["running"]=verb=="start";
+            response.set_content(liveState.dump(),"application/json");
+        });
         peer.server.Get("/info", [&](const auto&,auto& response) { response.set_content(info.dump(),"application/json"); });
         peer.server.Post("/update_settings", [&](const auto& request,auto& response) { auto key=request.form.get_field("key"),value=request.form.get_field("val"); assert(!key.empty()); info[key]=key=="f0Detector"?Json(value):Json::parse(value); response.set_content(info.dump(),"application/json"); });
         peer.server.Post("/upload_file", [&](const auto& request,auto& response) { const auto file=request.form.get_file("file"); assert(!file.content.empty()); chunks.push_back(request.form.get_field("filename")); response.set_content("{\"status\":\"OK\"}","application/json"); });
@@ -60,6 +70,22 @@ int main() {
         peer.server.Post("/load_model", [&](const auto& request,auto& response) { const auto params=Json::parse(request.form.get_field("params")); assert(params.at("slot")==1); assert(params.at("voiceChangerType")=="RVC"); assert(params["files"].size()==2); info["modelSlots"].push_back({{"slotIndex",1},{"name","새 음성"},{"modelFile","voice.pth"},{"voiceChangerType","RVC"}}); loaded=true; response.set_content("{\"status\":\"OK\"}","application/json"); });
         peer.server.Get("/v1/models", [](const auto&,auto& response) { response.set_content("{\"data\":[{\"id\":\"test-partner\"}]}","application/json"); });
         peer.server.Post("/v1/chat/completions", [](const auto& request,auto& response) { assert(request.get_header_value("Authorization")=="Bearer test-secret-key"); auto data=Json::parse(request.body); assert(data.at("model")=="test-partner"); assert(data["messages"].back()["content"]=="안녕하세요"); Json reply={{"text","반가워요."},{"emotion","smile"},{"motion","Nod"}}; response.set_content(Json({{"choices",Json::array({{{"message",{{"content",reply.dump()}}}}})}}).dump(),"application/json"); });
+        const std::string key="ncPwRIA_Ht5aSuySCC1Z6E66";
+        const auto manifest=Json({{"Version",3},{"FileReferences",{{"Moc","avatar.moc3"},{"Textures",Json::array({"tex.png"})}}}}).dump();
+        writeZip(directory/"shop.zip",{{"mix/mix.model3.json",manifest},{"mix/avatar.moc3","MOC3"},{"mix/tex.png","test"}});
+        std::string shopZip; { std::ifstream input(directory/"shop.zip",std::ios::binary); shopZip.assign(std::istreambuf_iterator<char>(input),{}); }
+        fs::remove(directory/"shop.zip");
+        peer.server.Get("/api/catalog",[](const auto&,auto& response){ response.set_content(Json({{"products",Json::array({{{"id","mix_016"},{"name","MIX 016"},{"status","sale"},{"price",10000}},{{"id","witch"},{"name","WITCH"},{"status","soon"}},{{"id","../x"},{"status","sale"},{"price",1}}})}}).dump(),"application/json"); });
+        peer.server.Get("/img/models/mix_016/card.png",[](const auto&,auto& response){ response.set_content("PNG","image/png"); });
+        peer.server.Get(R"(/api/orders/([\w-]+))",[&](const httplib::Request& request,auto& response){
+            if (request.get_param_value("key")!=key) { response.status=404; return; }
+            const bool paid=request.matches[1]=="261123-PAID01";
+            response.set_content((paid?Json({{"state","paid"},{"productName","MIX 016"},{"files",Json::array({"mix_016.zip"})}}):Json({{"state","pending"}})).dump(),"application/json");
+        });
+        peer.server.Get("/api/orders/261123-PAID01/files/mix_016.zip",[&](const httplib::Request& request,auto& response){
+            if (request.get_param_value("key")!=key) { response.status=404; return; }
+            response.set_content(shopZip,"application/zip");
+        });
         peer.start();
         Config config; config.load(directory,directory); config.obsUrl="ws://127.0.0.1:"+std::to_string(peer.port)+"/obs"; config.rvcUrl=peer.url(); config.agentUrl=peer.url()+"/v1";
         {
@@ -85,8 +111,31 @@ int main() {
             std::vector<char> bytes(1024*1024+20,'x'); std::ofstream model(directory/"voice.pth",std::ios::binary); model.write(bytes.data(),bytes.size()); model.close(); std::ofstream(directory/"voice.index")<<"index";
             services.uploadRvc({(directory/"voice.pth").string(),(directory/"voice.index").string()}); waitFor(services,[&]{return services.busy==0;});
             assert(loaded); assert((chunks==std::vector<std::string>{"voice.pth_0","voice.pth_1","voice.index_0"}));
+            const auto settle=[&]{ const double deadline=now()+10; do { services.update(); std::this_thread::sleep_for(std::chrono::milliseconds(5)); } while (services.busy>0&&now()<deadline); };
+            config.liveUrl=peer.url()+"/live";
+            services.liveCall("/start"); assert(!services.error.empty()&&!services.liveBusy); services.error.clear();
+            services.connectLive(); settle(); assert(!services.live.connected&&!services.error.empty()); services.error.clear();
+            services.launchLive(); assert(!services.error.empty()&&!services.liveStarting()); services.error.clear();
+            liveUp=true; services.connectLive(); waitFor(services,[&]{return services.busy==0&&services.live.connected;});
+            services.liveCall("/set",{{"semitones",2.5}}); waitFor(services,[&]{return services.busy==0;}); assert(services.live.info["knobs"]["semitones"]==2.5);
+            services.liveCall("/start"); waitFor(services,[&]{return services.busy==0;}); assert(services.live.info["running"]==true);
+            services.liveCall("/stop"); waitFor(services,[&]{return services.busy==0;}); assert(services.live.info["running"]==false);
+            services.liveCall("/device",{{"monitor",4}}); waitFor(services,[&]{return services.busy==0;}); assert(services.live.info["monitor"]==4);
+            services.liveCall("/device",{{"output",9}}); waitFor(services,[&]{return services.busy==0;});
+            services.liveCall("/start"); settle(); assert(services.error.find("장치")!=std::string::npos&&services.live.connected&&services.live.info["running"]==false); services.error.clear();
+            liveUp=false; std::this_thread::sleep_for(std::chrono::milliseconds(1050)); services.pollLive(); settle(); assert(!services.live.connected); services.error.clear();
             services.probeAgent(); waitFor(services,[&]{return services.busy==0;}); assert(config.agentModel=="test-partner");
             services.chat("안녕하세요"); waitFor(services,[&]{return services.busy==0&&!services.chatBusy;}); assert(services.messages.size()==2); assert(services.signal.emotion=="smile"); assert(services.signal.motion=="Nod");
+            config.shopUrl=peer.url(); services.loadShop(); waitFor(services,[&]{return services.busy==0&&!services.shopBusy;});
+            assert(services.shop.size()==1&&services.shop[0].id=="mix_016"&&services.shop[0].price==10000&&services.shop[0].page==peer.url()+"/model.html?id=mix_016"&&fs::exists(services.shop[0].thumb));
+            const auto before=config.models.size();
+            services.receivePurchase("받기 코드 아님"); assert(!services.error.empty()&&!services.receiveBusy); services.error.clear();
+            services.receivePurchase(peer.url()+"/order.html?no=261123-wait01&key="+key); settle(); assert(services.error.find("결제 확인 전")!=std::string::npos&&!services.receiveBusy); services.error.clear();
+            services.receivePurchase(peer.url()+"/order.html?no=261123-PAID01&key=wrongwrongwrongwrong"); settle(); assert(services.error.find("찾을 수 없")!=std::string::npos); services.error.clear();
+            assert(config.models.size()==before);
+            services.receivePurchase(peer.url()+"/order.html?no=261123-PAID01&key="+key); waitFor(services,[&]{return services.busy==0&&!services.receiveBusy;});
+            assert(config.models.size()==before+1&&config.models.back().name=="MIX 016"&&config.modelId==config.models.back().id&&fs::exists(config.models.back().path));
+            assert(!fs::exists(directory/"receive-261123-PAID01.zip"));
             std::ifstream settings(directory/"settings.json"); std::string persisted{std::istreambuf_iterator<char>(settings),std::istreambuf_iterator<char>()}; assert(persisted.find("test-secret-key")==std::string::npos); assert(persisted.find("password")==std::string::npos);
             { std::lock_guard lock(mutex); for (const auto& call:calls) assert(call.at("requestType")!="StartStream"); }
         }
@@ -101,6 +150,6 @@ int main() {
         }
         assert(now()-closing<.5);
         peer.server.stop(); if (peer.thread.joinable()) peer.thread.join();
-        fs::remove_all(directory); std::cout<<"OBS 인증·장면·녹화, RVC 설정·분할 업로드, 에이전트 대화·취소 통과\n"; return 0;
+        fs::remove_all(directory); std::cout<<"OBS 인증·장면·녹화, RVC 설정·분할 업로드, 실시간 변환기 연결·조절·거절, 에이전트 대화·취소, 상점 목록·구매 모델 받기 통과\n"; return 0;
     } catch (const std::exception& error) { fs::remove_all(directory); std::cerr<<error.what()<<'\n'; return 1; }
 }

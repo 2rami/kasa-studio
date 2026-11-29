@@ -1,7 +1,12 @@
 #include "tracking.hpp"
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 #include <cassert>
 #include <cmath>
 #include <iostream>
@@ -12,12 +17,29 @@ static Json packet(uint64_t sequence,const std::string& code="12345678") {
     return {{"version",1},{"code",code},{"session","tracking-test"},{"sequence",sequence},{"tracked",true},{"rotation",{{"yaw",15},{"pitch",-8},{"roll",4}}},{"blendShapes",{{"eyeBlinkLeft",1},{"eyeBlinkRight",0},{"jawOpen",.6},{"mouthSmileLeft",.5},{"mouthSmileRight",.5}}}};
 }
 static void send(int port,const Json& data) {
+#ifdef _WIN32
+    static const bool ready=[]{WSADATA data;return WSAStartup(MAKEWORD(2,2),&data)==0;}();assert(ready);
+    const SOCKET socket=::socket(AF_INET,SOCK_DGRAM,0); assert(socket!=INVALID_SOCKET);
+#else
     const int socket=::socket(AF_INET,SOCK_DGRAM,0); assert(socket>=0);
+#endif
     sockaddr_in address{};address.sin_family=AF_INET;address.sin_port=htons(port);inet_pton(AF_INET,"127.0.0.1",&address.sin_addr);
-    const auto bytes=data.dump();assert(::sendto(socket,bytes.data(),bytes.size(),0,reinterpret_cast<sockaddr*>(&address),sizeof(address))==static_cast<ssize_t>(bytes.size()));::close(socket);
+    const auto bytes=data.dump();assert(::sendto(socket,bytes.data(),static_cast<int>(bytes.size()),0,reinterpret_cast<sockaddr*>(&address),sizeof(address))==static_cast<int>(bytes.size()));
+#ifdef _WIN32
+    ::closesocket(socket);
+#else
+    ::close(socket);
+#endif
+}
+static void setVariable(const char* name,const char* value) {
+#ifdef _WIN32
+    _putenv_s(name,value);
+#else
+    setenv(name,value,1);
+#endif
 }
 int main(int argc,char** argv) {
-    setenv("KASA_FACE_RELAY_URL","off",1);setenv("KASA_FACE_NO_DISCOVERY","1",1);
+    setVariable("KASA_FACE_RELAY_URL","off");setVariable("KASA_FACE_NO_DISCOVERY","1");
     try {
         const auto identityDirectory=fs::temp_directory_path()/("kasa-face-identity-"+platform::randomToken());
         {PhoneLink first(identityDirectory),second(identityDirectory);assert(first.connectionUrl(4782)==second.connectionUrl(4782));assert(readJson(identityDirectory/"phone-pairing.json").at("key").get<std::string>().size()==64);}

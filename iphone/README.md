@@ -10,7 +10,7 @@ Kasa Studio용 iPhone 얼굴 추적 앱. SwiftUI·ARKit·Network 프레임워크
 
 카메라·로컬 네트워크 권한을 허용한 뒤 정면을 바라보고 PC의 정면 기준 맞추기를 누른다. QR을 열거나 앱을 실행하는 것만으로 카메라가 켜지지 않는다. 중지를 누르거나 앱이 백그라운드로 이동하면 카메라와 송신을 멈춘다. 얼굴 영상은 보내지 않으며 등록 정보는 Keychain에 보관한다.
 
-직접 연결은 기본 UDP 포트 4782, 외부망은 `wss://face.debimarlene.com/socket`을 사용한다. 기기 간 통신을 차단하는 Wi-Fi에서는 QR 등록 후 서울 경유로 연결한다.
+직접 연결은 기본 UDP 포트 4782, 외부망은 `wss://face.kasa.page/socket`을 사용한다. 기기 간 통신을 차단하는 Wi-Fi에서는 QR 등록 후 서울 경유로 연결한다.
 
 ## 빌드
 
@@ -30,4 +30,4 @@ xcodebuild -project KasaFace.xcodeproj -scheme KasaFace \
 swift test
 ```
 
-호스트 시험은 회전 변환·등록 정보·JSON 프로토콜을 확인한다. `KASA_FACE_TEST_RELAY_URL=wss://face.debimarlene.com/socket swift test`는 실제 송신 코드의 서울 왕복·직접 연결·연결 끊김 뒤 서울 복귀를 검증한다. 실제 카메라·ARKit 추적과 네트워크 권한은 아이폰에서 확인한다. 영상은 네트워크로 전송하지 않으며 등록 정보는 Keychain에 보관한다.
+호스트 시험은 회전 변환·등록 정보·JSON 프로토콜을 확인한다. `KASA_FACE_TEST_RELAY_URL=wss://face.kasa.page/socket swift test`는 실제 송신 코드의 서울 왕복·직접 연결·연결 끊김 뒤 서울 복귀를 검증한다. 실제 카메라·ARKit 추적과 네트워크 권한은 아이폰에서 확인한다. 영상은 네트워크로 전송하지 않으며 등록 정보는 Keychain에 보관한다.

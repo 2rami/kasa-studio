@@ -1,6 +1,6 @@
 # Face relay
 
-`wss://face.debimarlene.com/socket` connects a Kasa Studio receiver and one Kasa Face sender across networks. Only face parameters travel through the service. Video and audio are not sent or stored.
+`wss://face.kasa.page/socket` (the old `face.debimarlene.com` name still reaches the same relay for installed builds) connects a Kasa Studio receiver and one Kasa Face sender across networks. Only face parameters travel through the service. Video and audio are not sent or stored.
 
 The receiver creates a persistent room and a 256-bit pairing key. The phone registers that key once through the desktop QR or the local pairing exchange and stores it in Keychain. The relay authenticates both endpoints, forwards phone frames and receiver acknowledgements, and closes the phone connection when the receiver disconnects. It does not expose a room list or put credentials in URLs or access logs. Connections, messages, handshake time and frame rate are bounded.
 
@@ -18,9 +18,9 @@ To remove this service, first restore the saved `/etc/nginx/stream.d/kasa-sni.co
 
 ```sh
 python3 -m unittest -v test_server.py
-../native/build/studio_phone_link_probe wss://face.debimarlene.com/socket
+../native/build/studio_phone_link_probe wss://face.kasa.page/socket
 cd ../iphone
-KASA_FACE_TEST_RELAY_URL=wss://face.debimarlene.com/socket swift test
+KASA_FACE_TEST_RELAY_URL=wss://face.kasa.page/socket swift test
 ```
 
 The native probe uses the production Foundation WebSocket transport. The Swift test uses the phone's actual transport implementation, confirms relay traffic, switches to a local UDP responder, then removes that responder and checks relay recovery. These tests do not activate a camera. Real iPhone camera and cellular behavior require an on-device session.

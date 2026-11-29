@@ -2,6 +2,7 @@
 #include "state.hpp"
 #include "platform.hpp"
 #include <atomic>
+#include <cstdint>
 #include <mutex>
 #include <thread>
 
@@ -63,7 +64,8 @@ public:
     std::string error() const;
 private:
     std::atomic<bool> listening_ {false}, stopping_ {false};
-    int socket_ = -1, port_ = 0;
+    std::intptr_t socket_ = -1;
+    int port_ = 0;
     std::thread thread_;
     mutable std::mutex mutex_;
     FaceFrame frame_; std::string error_;

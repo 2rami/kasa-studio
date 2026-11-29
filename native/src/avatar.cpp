@@ -16,14 +16,22 @@
 #include <cstdlib>
 #include <fstream>
 #include <limits>
+#ifdef _WIN32
+#include <malloc.h>
+#endif
 
 namespace studio {
 namespace {
 class Allocator : public Csm::ICubismAllocator {
     void* Allocate(Csm::csmSizeType size) override { return std::malloc(size); }
     void Deallocate(void* pointer) override { std::free(pointer); }
+#ifdef _WIN32
+    void* AllocateAligned(Csm::csmSizeType size, Csm::csmUint32 alignment) override { return _aligned_malloc(size, std::max<size_t>(alignment, sizeof(void*))); }
+    void DeallocateAligned(void* pointer) override { _aligned_free(pointer); }
+#else
     void* AllocateAligned(Csm::csmSizeType size, Csm::csmUint32 alignment) override { void* pointer = nullptr; return posix_memalign(&pointer, std::max<size_t>(alignment, sizeof(void*)), size) == 0 ? pointer : nullptr; }
     void DeallocateAligned(void* pointer) override { std::free(pointer); }
+#endif
 };
 std::string resourceRoot;
 Csm::csmByte* loadResource(const std::string path, Csm::csmSizeInt* size) {

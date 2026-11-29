@@ -13,7 +13,7 @@
 
 namespace {
 struct Options {
-    bool headless = false; int frames = 120;
+    bool headless = false, pet = false; int frames = 120;
     std::string snapshot, petShot, report, page, uiScript, trackingFixture, cameraFixture;
 };
 Options options(int argc, char** argv) {
@@ -22,6 +22,7 @@ Options options(int argc, char** argv) {
         std::string argument = argv[i];
         auto next = [&]() { if (i+1>=argc) throw std::runtime_error("옵션 값이 필요해요: "+argument); return std::string(argv[++i]); };
         if (argument=="--headless") result.headless=true;
+        else if (argument=="--pet") result.pet=true;
         else if (argument=="--frames") result.frames=std::clamp(std::stoi(next()),10,1800);
         else if (argument=="--snapshot") result.snapshot=next();
         else if (argument=="--pet-shot") result.petShot=next();
@@ -78,7 +79,7 @@ int run(const Options& options) {
         if (config.mode=="agent") ui.page=Ui::Page::Agent;
         const auto fontPath=(fs::path(resourceDirectory)/"fonts/Paperlogy-4Regular.ttf").string();
         ui.font=io.Fonts->AddFontFromFileTTF(fontPath.c_str(),16);
-        ui.displayFont=io.Fonts->AddFontFromFileTTF((fs::path(resourceDirectory)/"fonts/Anton-Regular.ttf").c_str(),30);
+        ui.displayFont=io.Fonts->AddFontFromFileTTF((fs::path(resourceDirectory)/"fonts/Anton-Regular.ttf").string().c_str(),30);
         ImGui_ImplGlfw_InitForOpenGL(window,true); ImGui_ImplOpenGL2_Init();
         if (options.page=="voice") ui.page=Ui::Page::Voice;
         if (options.page=="agent") ui.page=Ui::Page::Agent;
@@ -100,7 +101,9 @@ int run(const Options& options) {
         double previous=now(),previewAt=0; int frame=0; bool dragging=false;
         double dragX=0,dragY=0; int windowX=0,windowY=0;
         Json diagnostics; Json uiClicks=Json::array();
-        if (!options.headless) { glfwShowWindow(window); glfwFocusWindow(window); }
+        // --pet: the pet alone, for a desktop that only wants the character; the studio opens from the menu icon
+        if (!options.headless && options.pet) { ui.petOpen=true; ui.showPet(true); }
+        if (!options.headless && !ui.petOpen) { glfwShowWindow(window); glfwFocusWindow(window); }
         while (!quit) {
             if (glfwWindowShouldClose(window)) {
                 if (ui.petOpen && pet && !glfwWindowShouldClose(pet)) { glfwSetWindowShouldClose(window,GLFW_FALSE); glfwHideWindow(window); }

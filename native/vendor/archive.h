@@ -41,7 +41,11 @@
 #include <stdio.h> /* For FILE * */
 #include <time.h> /* For time_t */
 
+#ifdef __APPLE__
 #include <os/availability.h>
+#elif !defined(API_DEPRECATED)
+#define API_DEPRECATED(...)
+#endif
 
 /*
  * Note: archive.h is for use outside of libarchive; the configuration

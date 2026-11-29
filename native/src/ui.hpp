@@ -3,6 +3,7 @@
 #include "services.hpp"
 #include "imgui.h"
 #include <functional>
+#include <map>
 
 namespace studio {
 class Ui {
@@ -32,15 +33,20 @@ private:
     GLuint qrTexture_ = 0; std::string qrValue_;
     ImVec2 cameraSize_{640,480}; bool devicesLoaded_=false;
     bool cameraFeed_=false;
+    std::string purchaseLink_; bool shopRequested_=false;
+    std::map<std::string,GLuint> shopTextures_;
     ImVec2 obsSize_ {960,540};
     void theme(bool night);
     bool action(const char* id,const char* label,ImVec2 size,bool enabled=true,const char* reason="",bool accent=false);
     void modelPanel(Config&, Services&, Avatar*);
     void trackingPanel(Config&, Services&, FaceTracker&, platform::Microphone&);
     void voicePanel(Config&, Services&);
+    void livePanel(Config&, Services&);
+    void rvcPanel(Config&, Services&);
     void agentPanel(Config&, Services&);
     void connections(Config&, Services&);
     void chatPanel(Config&, Services&);
     void onboarding(Config&, Services&);
+    void shopPanel(Config&, Services&);
 };
 }

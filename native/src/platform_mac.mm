@@ -25,6 +25,15 @@
 - (void)performAction:(id)sender { if (action) action(static_cast<int>([sender tag])); }
 @end
 
+@interface StudioServicePublisher : NSObject<NSNetServiceDelegate> {
+@public std::function<void(std::string)> status;
+}
+@end
+@implementation StudioServicePublisher
+- (void)netServiceDidPublish:(NSNetService*)sender { if (status) status(""); }
+- (void)netService:(NSNetService*)sender didNotPublish:(NSDictionary<NSString*,NSNumber*>*)error { if (status) status("시스템 설정에서 로컬 네트워크 접근을 확인해 주세요."); }
+@end
+
 namespace studio::platform {
 static thread_local const std::atomic<bool>* requestCancelled = nullptr;
 void setRequestCancellation(const std::atomic<bool>* cancelled) { requestCancelled = cancelled; }
@@ -173,6 +182,13 @@ std::string pickFile(const std::string& title, const std::vector<std::string>& e
 }
 void copyText(const std::string& text) { @autoreleasepool { [NSPasteboard.generalPasteboard clearContents]; [NSPasteboard.generalPasteboard setString:ns(text) forType:NSPasteboardTypeString]; } }
 void openUrl(const std::string& url) { @autoreleasepool { if (url.starts_with("https://")) [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:ns(url)]]; } }
+bool launch(const std::string& file) {
+    @autoreleasepool {
+        NSTask* task = [NSTask new]; task.executableURL = [NSURL fileURLWithPath:@"/bin/sh"]; task.arguments = @[ns(file)];
+        task.standardInput = NSFileHandle.fileHandleWithNullDevice; task.standardOutput = NSFileHandle.fileHandleWithNullDevice; task.standardError = NSFileHandle.fileHandleWithNullDevice;
+        return [task launchAndReturnError:nil];
+    }
+}
 std::string sha256Base64(const std::string& text) {
     unsigned char digest[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(text.data(), static_cast<CC_LONG>(text.size()), digest);
     @autoreleasepool { return [[NSData dataWithBytes:digest length:sizeof(digest)] base64EncodedStringWithOptions:0].UTF8String; }
@@ -183,6 +199,25 @@ std::string randomToken() {
     static const char* hex = "0123456789abcdef"; std::string result; result.reserve(48);
     for (auto byte : bytes) { result += hex[byte >> 4]; result += hex[byte & 15]; } return result;
 }
+std::string hostName() { @autoreleasepool { NSString* name = NSHost.currentHost.localizedName ?: NSProcessInfo.processInfo.hostName; return name.UTF8String; } }
+struct ServiceAdvertiser::Impl { NSNetService* service = nil; StudioServicePublisher* publisher = nil; };
+ServiceAdvertiser::ServiceAdvertiser() : impl_(std::make_shared<Impl>()) {}
+ServiceAdvertiser::~ServiceAdvertiser() { stop(); }
+void ServiceAdvertiser::publish(const std::string& type, const std::string& name, int port, const std::string&, const std::map<std::string, std::string>& txt, std::function<void(std::string)> status) {
+    stop();
+    @autoreleasepool {
+        NSString* title = ns(name);
+        impl_->service = [[NSNetService alloc] initWithDomain:@"local." type:ns(type + ".") name:[title substringToIndex:MIN(title.length, 50)] port:port];
+        impl_->service.includesPeerToPeer = YES;
+        impl_->publisher = [[StudioServicePublisher alloc] init]; impl_->publisher->status = std::move(status);
+        impl_->service.delegate = impl_->publisher;
+        NSMutableDictionary* record = NSMutableDictionary.dictionary;
+        for (const auto& [key, value] : txt) record[ns(key)] = [ns(value) dataUsingEncoding:NSUTF8StringEncoding];
+        [impl_->service setTXTRecordData:[NSNetService dataFromTXTRecordDictionary:record]];
+        [impl_->service publish];
+    }
+}
+void ServiceAdvertiser::stop() { impl_->service.delegate = nil; [impl_->service stop]; impl_->service = nil; impl_->publisher = nil; }
 void configurePet(GLFWwindow* window) {
     @autoreleasepool { NSWindow* native = glfwGetCocoaWindow(window); native.opaque = NO; native.backgroundColor = NSColor.clearColor; native.hasShadow = NO; native.level = NSFloatingWindowLevel; native.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary; }
 }

@@ -1,0 +1,5 @@
+#include <winuser.h>
+
+// GLFW는 실행 파일의 GLFW_ICON 리소스를 창 아이콘으로 쓴다.
+GLFW_ICON ICON "AppIcon.ico"
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "KasaStudio.manifest"

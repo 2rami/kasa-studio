@@ -18,18 +18,21 @@ struct ObsState {
     std::vector<Input> inputs;
 };
 struct RvcState { bool connected = false; Json info = Json::object(); std::string error; };
+struct LiveState { bool connected = false; Json info = Json::object(); };
+struct ShopItem { std::string id, name, page, thumb; int price = 0; };
 class Services {
 public:
     explicit Services(Config& config);
     ~Services();
-    ObsState obs; RvcState rvc; Signal signal;
+    ObsState obs; RvcState rvc; LiveState live; Signal signal;
     std::vector<std::string> agentModels;
     Json messages = Json::array();
     std::deque<std::pair<double, std::string>> events;
     std::string error, notice, agentKey;
     int busy = 0, localPort = 0;
     bool chatBusy = false;
-    bool rvcBusy = false, agentBusy = false, importBusy = false;
+    bool rvcBusy = false, liveBusy = false, agentBusy = false, importBusy = false, shopBusy = false, receiveBusy = false;
+    std::vector<ShopItem> shop;
     bool obsPending(const std::string& request) const;
     void update();
     void connectObs(const std::string& password);
@@ -43,10 +46,17 @@ public:
     void setRvc(const std::string& key, const Json& value);
     void startRvc();
     void uploadRvc(const std::vector<std::string>& files);
+    void connectLive();
+    void pollLive();
+    void launchLive();
+    bool liveStarting() const;
+    void liveCall(const std::string& path, const Json& body = Json::object());
     void probeAgent();
     void chat(const std::string& text);
     void setSignal(const Json& value);
     void importAvatar(const std::string& path);
+    void loadShop();
+    void receivePurchase(const std::string& link);
     void log(const std::string& text);
     void save();
     std::string agentCommand() const;
@@ -57,7 +67,7 @@ private:
     struct Pending { double deadline; std::function<void(Json)> result; std::string type; };
     std::map<std::string, Pending> requests_;
     int sequence_ = 0, generation_ = 0;
-    double connectDeadline_ = 0;
+    double connectDeadline_ = 0, livePolled_ = 0, liveStartDeadline_ = 0;
     std::string obsPassword_, token_;
     struct Inbox { std::mutex mutex; std::deque<Json> items; void push(Json item); };
     std::shared_ptr<Inbox> inbox_;
@@ -73,5 +83,6 @@ private:
     struct Api; std::unique_ptr<Api> api_;
     void enqueue(std::function<Json()> work, std::function<void(Json)> done, std::function<void()> failed = {});
     void receiveObs(const Json& packet);
+    void refreshLive();
 };
 }

@@ -1,6 +1,7 @@
 #include "services.hpp"
 #include "httplib.h"
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -32,6 +33,10 @@ static Json updateRvc(const std::string& url, const std::string& key, const Json
     validateRvcSetting(key, value);
     Multipart form; form.field("key", key); form.field("val", value.is_string() ? value.get<std::string>() : value.dump());
     return rvcInfo(form.send(base(url) + "/update_settings"));
+}
+static Json liveInfo(Json info) {
+    if (!info.is_object() || info.value("engine", "") != "kasa-live" || !info.contains("knobs") || !info["knobs"].is_object() || !info.contains("devices") || !info["devices"].is_object()) throw std::runtime_error("실시간 변환기의 응답이 아니에요.");
+    return info;
 }
 void Services::Inbox::push(Json item) { std::lock_guard lock(mutex); if (items.size() < 256) items.push_back(std::move(item)); }
 struct Services::Api { httplib::Server server; };
@@ -223,6 +228,34 @@ void Services::uploadRvc(const std::vector<std::string>& files) {
         return rvcInfo(httpJson(base(url) + "/info"));
     }, [this](Json result) { rvcBusy=false; rvc.info = result; log("RVC 모델을 빈 슬롯에 가져왔어요."); }, [this] { rvcBusy=false; rvc.connected=false; rvc.error=error; });
 }
+void Services::refreshLive() {
+    const auto url = config_.liveUrl; liveBusy=true; livePolled_ = now();
+    enqueue([url] { return liveInfo(httpJson(base(url) + "/state", "GET", "", {}, 3)); }, [this](Json result) { liveBusy=false; if (!live.connected) log("실시간 변환기에 연결했어요."); live.info = result; live.connected = true; liveStartDeadline_ = 0; },
+        // 방금 띄운 변환기는 모델을 읽는 몇 초 동안 응답이 없다. 그동안의 실패는 알리지 않는다.
+        [this] { liveBusy=false; live.connected=false; if (liveStarting()) error.clear(); });
+}
+void Services::connectLive() {
+    if (liveBusy) return;
+    if (!serviceUrlValid(config_.liveUrl)) { error = "변환기 주소를 확인해 주세요."; return; }
+    save(); refreshLive();
+}
+bool Services::liveStarting() const { return now() < liveStartDeadline_; }
+void Services::pollLive() { if (!liveBusy && now() - livePolled_ >= 1 && (live.connected || liveStarting())) refreshLive(); }
+void Services::launchLive() {
+    if (live.connected || liveStarting()) return;
+    if (config_.liveLauncher.empty() || !fs::is_regular_file(fs::path(config_.liveLauncher))) { error = "변환기 실행 파일을 먼저 골라 주세요."; return; }
+    if (!platform::launch(config_.liveLauncher)) { error = "변환기를 켜지 못했어요."; return; }
+    save(); liveStartDeadline_ = now() + 40; log("변환기를 켜는 중이에요.");
+}
+void Services::liveCall(const std::string& path, const Json& body) {
+    if (liveBusy) return;
+    if (!live.connected) { error = "변환기를 먼저 연결해 주세요."; return; }
+    const auto url = config_.liveUrl; liveBusy=true;
+    enqueue([url, path, body] { return liveInfo(httpJson(base(url) + path, "POST", body.dump(), {{"Content-Type", "application/json"}}, 10)); },
+        [this, path](Json result) { liveBusy=false; live.info = result; if (path == "/start") log("음성 변환을 시작했어요."); if (path == "/stop") log("음성 변환을 중지했어요."); },
+        // 장치를 열지 못한 것처럼 변환기가 거절한 요청은 연결이 살아 있다. 끊긴 것인지는 다음 상태 확인이 가린다.
+        [this] { liveBusy=false; });
+}
 void Services::probeAgent() {
     if (agentBusy) return;
     if (!serviceUrlValid(config_.agentUrl)) { error = "에이전트 API 주소를 확인해 주세요."; return; }
@@ -252,6 +285,74 @@ void Services::importAvatar(const std::string& path) {
     if (importBusy) return; importBusy=true;
     const auto directory = config_.directory;
     enqueue([path, directory] { auto model = importModel(path, directory); return Json({{"path", model.path}, {"id", model.id}, {"name", model.name}}); }, [this](Json result) { importBusy=false; auto model = inspectModel(result["path"].get<std::string>(), result["id"].get<std::string>(), result["name"].get<std::string>()); config_.models.push_back(model); config_.modelId = model.id; save(); log(model.name + " 모델을 가져왔어요."); }, [this] { importBusy=false; });
+}
+namespace {
+bool plainName(const std::string& value) {
+    return !value.empty() && value.size() <= 120 && value.front() != '.' && std::all_of(value.begin(), value.end(), [](unsigned char ch) { return std::isalnum(ch) || ch == '-' || ch == '_' || ch == '.'; });
+}
+void writeFile(const fs::path& file, const std::string& bytes) {
+    std::ofstream output(file, std::ios::binary);
+    output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    if (!output) throw std::runtime_error("파일을 저장할 수 없어요.");
+}
+}
+void Services::loadShop() {
+    if (shopBusy) return; shopBusy = true;
+    const auto origin = config_.shopUrl;
+    const auto cache = config_.directory / "shop";
+    enqueue([origin, cache] {
+        const auto response = platform::request(origin + "/api/catalog");
+        if (response.status != 200) throw std::runtime_error("상점에 연결할 수 없어요.");
+        const auto catalog = Json::parse(response.body);
+        fs::create_directories(cache);
+        Json items = Json::array();
+        for (const auto& product : catalog.value("products", Json::array())) {
+            const auto id = product.value("id", "");
+            if (product.value("status", "") != "sale" || !plainName(id)) continue;
+            // 상점 카드 그림은 webp 라 Windows WIC 가 못 읽는 기기가 있다 — 앱용 PNG 를 따로 받는다
+            std::string thumb;
+            const auto image = platform::request(origin + "/img/models/" + id + "/card.png");
+            if (image.status == 200 && image.body.size() < 4 * 1024 * 1024) { writeFile(cache / (id + ".png"), image.body); thumb = (cache / (id + ".png")).string(); }
+            items.push_back({{"id", id}, {"name", product.value("name", id)}, {"price", product.value("price", 0)}, {"page", origin + "/model.html?id=" + id}, {"thumb", thumb}});
+        }
+        return items;
+    }, [this](Json items) {
+        shopBusy = false; shop.clear();
+        for (const auto& item : items) shop.push_back({item.at("id"), item.at("name"), item.at("page"), item.at("thumb"), item.at("price")});
+    }, [this] { shopBusy = false; });
+}
+void Services::receivePurchase(const std::string& text) {
+    if (receiveBusy) return;
+    const auto link = parsePurchaseLink(text);
+    if (!link) { error = "상점 구매 내역의 받기 코드를 붙여 넣어 주세요."; return; }
+    receiveBusy = true;
+    const auto directory = config_.directory;
+    enqueue([link = *link, directory] {
+        const auto base = link.origin + "/api/orders/" + link.no;
+        const auto info = platform::request(base + "?key=" + link.key);
+        if (info.status == 404) throw std::runtime_error("구매 내역을 찾을 수 없어요.");
+        if (info.status != 200) throw std::runtime_error("상점에 연결할 수 없어요.");
+        const auto order = Json::parse(info.body);
+        const auto state = order.value("state", "");
+        if (state == "pending" || state == "expired") throw std::runtime_error("아직 입금 · 결제 확인 전이에요.");
+        if (state != "paid") throw std::runtime_error("받을 수 없는 구매예요.");
+        std::string file;
+        for (const auto& name : order.value("files", Json::array())) if (name.is_string() && plainName(name) && name.get<std::string>().ends_with(".zip")) { file = name; break; }
+        if (file.empty()) throw std::runtime_error("받을 모델 파일이 없어요.");
+        const auto zip = platform::request(base + "/files/" + file + "?key=" + link.key, "GET", "", {}, 300);
+        if (zip.status != 200) throw std::runtime_error("모델 파일을 내려받지 못했어요.");
+        const auto temporary = directory / ("receive-" + link.no + ".zip");
+        writeFile(temporary, zip.body);
+        try {
+            const auto model = importModel(temporary, directory);
+            fs::remove(temporary);
+            return Json({{"path", model.path}, {"id", model.id}, {"name", order.value("productName", model.name)}});
+        } catch (...) { fs::remove(temporary); throw; }
+    }, [this](Json result) {
+        receiveBusy = false;
+        auto model = inspectModel(result["path"].get<std::string>(), result["id"].get<std::string>(), result["name"].get<std::string>());
+        config_.models.push_back(model); config_.modelId = model.id; save(); log(model.name + " 모델을 상점에서 받았어요.");
+    }, [this] { receiveBusy = false; });
 }
 std::string Services::agentCommand() const { return "curl -X POST 'http://127.0.0.1:" + std::to_string(localPort) + "/api/agent/signal' -H 'Content-Type: application/json' -H 'X-Studio-Token: " + token_ + "' -d '{\"text\":\"준비됐어요.\",\"emotion\":\"smile\",\"motion\":\"Nod\"}'"; }
 Json Services::diagnostic() const { return {{"runtime", "C++"}, {"obs", {{"connected", obs.connected}, {"scene", obs.scene}, {"streaming", obs.streaming}, {"recording", obs.recording}}}, {"rvcConnected", rvc.connected}, {"localPort", localPort}, {"signal", {{"emotion", signal.emotion}, {"text", signal.text}}}, {"busy", busy}, {"error", error}}; }

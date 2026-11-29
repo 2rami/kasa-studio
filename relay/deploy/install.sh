@@ -23,6 +23,11 @@ if 'face.debimarlene.com ' not in data:
     shutil.copy2(target, backup)
     data = data.replace('relay-kr.debimarlene.com 127.0.0.1:8442;', 'face.debimarlene.com 127.0.0.1:19443;\n        relay-kr.debimarlene.com 127.0.0.1:8442;')
     target.write_text(data)
+# 새 이름(2026-11-23) — 깔린 앱이 옛 이름으로 붙으니 둘 다 같은 face 앞단으로 보낸다
+data = target.read_text()
+if 'face.kasa.page ' not in data:
+    data = data.replace('face.debimarlene.com 127.0.0.1:19443;', 'face.debimarlene.com 127.0.0.1:19443;\n        face.kasa.page 127.0.0.1:19443;')
+    target.write_text(data)
 PY
 nginx -t
 systemctl daemon-reload

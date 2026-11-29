@@ -34,8 +34,20 @@ bool panel(const char* name, ImVec2 position, ImVec2 size, bool scroll = true) {
     return ImGui::Begin(name, nullptr, flags);
 }
 void border(ImVec2 from, ImVec2 to, const Palette& p) { ImGui::GetForegroundDrawList()->AddLine(from, to, packed(p.line)); }
+void uploadTexture(GLuint& texture,const platform::Image& image) {
+    if (image.rgba.empty()) return;
+    if (!texture) glGenTextures(1,&texture); glBindTexture(GL_TEXTURE_2D,texture);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,image.width,image.height,0,GL_RGBA,GL_UNSIGNED_BYTE,image.rgba.data());
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE); glBindTexture(GL_TEXTURE_2D,0);
 }
-Ui::~Ui() { for (auto texture:{obsTexture_,cameraTexture_,logoTexture_,qrTexture_}) if (texture) glDeleteTextures(1,&texture); }
+std::string won(int amount) {
+    auto digits=std::to_string(amount);
+    for (int at=static_cast<int>(digits.size())-3;at>0;at-=3) digits.insert(static_cast<size_t>(at),",");
+    return "₩"+digits;
+}
+}
+Ui::~Ui() { for (auto texture:{obsTexture_,cameraTexture_,logoTexture_,qrTexture_}) if (texture) glDeleteTextures(1,&texture); for (auto& [id,texture]:shopTextures_) if (texture) glDeleteTextures(1,&texture); }
 bool Ui::action(const char* id,const char* label,ImVec2 size,bool enabled,const char* reason,bool accent) {
     ImGui::PushID(id); ImGui::BeginDisabled(!enabled);
     bool clicked=accent&&enabled?primary(label,size,colors(lastNight_).accent):ImGui::Button(label,size);
@@ -58,6 +70,30 @@ void Ui::theme(bool night) {
     style.Colors[ImGuiCol_Separator] = p.line; style.Colors[ImGuiCol_CheckMark] = p.ink; style.Colors[ImGuiCol_SliderGrab] = p.ink; style.Colors[ImGuiCol_SliderGrabActive] = p.accent;
     style.Colors[ImGuiCol_TitleBg] = p.surface; style.Colors[ImGuiCol_TitleBgActive] = p.surface; style.Colors[ImGuiCol_MenuBarBg] = p.bg; style.Colors[ImGuiCol_ScrollbarBg] = p.bg; style.Colors[ImGuiCol_ScrollbarGrab] = p.line;
 }
+void Ui::shopPanel(Config& c,Services& s) {
+    section("상점");
+    ImGui::TextDisabled("구매한 모델 받기"); ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##purchase","구매 내역의 받기 코드",&purchaseLink_);
+    if (action("shop.receive",s.receiveBusy?"받는 중":"받아서 가져오기",{-1,34},!s.receiveBusy&&!purchaseLink_.empty(),s.receiveBusy?"모델을 받고 있어요.":"상점 구매 내역의 받기 코드를 붙여 넣어 주세요.",true)) s.receivePurchase(purchaseLink_);
+    gap(12); ImGui::TextDisabled("판매 중인 모델");
+    // 숨김 검증 실행이 바깥 상점에 요청을 보내지 않게, 화면을 띄운 실행에서만 처음 볼 때 불러온다
+    if (!shopRequested_&&!headless) { shopRequested_=true; s.loadShop(); }
+    if (s.shop.empty()) {
+        if (action("shop.load",s.shopBusy?"불러오는 중":"상점 불러오기",{-1,32},!s.shopBusy,"상점 목록을 불러오고 있어요.")) s.loadShop();
+        return;
+    }
+    for (const auto& item:s.shop) {
+        ImGui::PushID(item.id.c_str());
+        auto& texture=shopTextures_[item.id];
+        if (!texture&&!item.thumb.empty()) uploadTexture(texture,platform::loadImage(item.thumb,160));
+        if (texture) { ImGui::Image((ImTextureID)texture,{48,48}); ImGui::SameLine(); }
+        ImGui::BeginGroup(); ImGui::TextUnformatted(item.name.c_str()); ImGui::TextDisabled("%s",won(item.price).c_str()); ImGui::EndGroup();
+        ImGui::SameLine(std::max(ImGui::GetCursorPosX(),ImGui::GetWindowContentRegionMax().x-58));
+        if (action(("shop.open."+item.id).c_str(),"보기",{58,30})) platform::openUrl(item.page);
+        ImGui::PopID(); gap(4);
+    }
+    gap(4); muted(c.shopUrl);
+}
 void Ui::modelPanel(Config& c,Services& s,Avatar* avatar) {
     ImGui::TextUnformatted("화면 배치"); gap(10);
     float scale=c.avatar.scale*100;
@@ -77,12 +113,27 @@ void Ui::modelPanel(Config& c,Services& s,Avatar* avatar) {
     section("배경");
     for (auto [id,name]:std::array<std::pair<const char*,const char*>,3>{{{"studio","작업실"},{"transparent","투명"},{"green","크로마키"}}}) { if (ImGui::RadioButton(name,c.avatar.background==id)) { c.avatar.background=id; s.save(); } }
 }
+namespace {
+#ifdef _WIN32
+constexpr const char* webcamLabel = "웹캠";
+constexpr const char* webcamHint = "Windows판의 웹캠 얼굴 추적은 준비 중이에요. 아이폰 Kasa Face를 사용해 주세요.";
+constexpr const char* audioDriverLabel = "Windows 가상 오디오 · VB-CABLE";
+constexpr const char* audioDriverUrl = "https://vb-audio.com/Cable/";
+constexpr const char* launcherExtension = "bat";
+#else
+constexpr const char* webcamLabel = "웹캠 / 연속성 카메라";
+constexpr const char* webcamHint = "아이폰 연속성 카메라도 이 목록에서 선택해요.";
+constexpr const char* audioDriverLabel = "Mac 가상 오디오 · BlackHole";
+constexpr const char* audioDriverUrl = "https://existential.audio/blackhole/";
+constexpr const char* launcherExtension = "sh";
+#endif
+}
 void Ui::trackingPanel(Config& c,Services& s,FaceTracker& tracker,platform::Microphone& mic) {
     if (!devicesLoaded_ && !headless) { tracker.refreshDevices(); devicesLoaded_=true; }
     const auto p=colors(c.night); const bool active=tracker.active(),starting=tracker.starting();
     ImGui::TextUnformatted("얼굴 입력"); gap(8);
     ImGui::BeginDisabled(active||starting);
-    if (ImGui::RadioButton("웹캠 / 연속성 카메라",c.tracking.source=="webcam")) { c.tracking.source="webcam"; s.save(); }
+    if (ImGui::RadioButton(webcamLabel,c.tracking.source=="webcam")) { c.tracking.source="webcam"; s.save(); }
     ImGui::SameLine(); if (ImGui::RadioButton("아이폰",c.tracking.source=="iphone")) { c.tracking.source="iphone"; s.save(); tracker.start(c.tracking); }
     ImGui::EndDisabled(); gap(10);
     if (c.tracking.source=="webcam") {
@@ -92,7 +143,7 @@ void Ui::trackingPanel(Config& c,Services& s,FaceTracker& tracker,platform::Micr
         if (ImGui::BeginCombo("##face-camera",name.c_str())) { for (const auto& device:tracker.devices) if (ImGui::Selectable(device.name.c_str(),c.tracking.deviceId==device.id)) { c.tracking.deviceId=device.id; s.save(); } ImGui::EndCombo(); }
         ImGui::EndDisabled(); gap(5);
         if (action("tracking.devices","카메라 목록 새로고침",{-1,32},!active&&!starting,"추적을 중지한 뒤 장치를 바꿀 수 있어요.")) { tracker.refreshDevices(); devicesLoaded_=true; }
-        muted("아이폰 연속성 카메라도 이 목록에서 선택해요.");
+        muted(webcamHint);
     } else {muted("같은 Wi-Fi의 Kasa Face가 이 PC를 자동으로 찾아요. 외부망은 서울 중계소로 연결해요.");if(ImGui::Checkbox("앱을 열면 아이폰 연결 대기",&c.tracking.phoneAutoConnect))s.save();}
     gap(12);
     const bool available=c.tracking.source=="iphone" || !tracker.devices.empty();
@@ -128,6 +179,61 @@ void Ui::trackingPanel(Config& c,Services& s,FaceTracker& tracker,platform::Micr
     muted("입 모양용 마이크예요. RVC 변환 입력은 목소리 화면에서 선택해요.");
 }
 void Ui::voicePanel(Config& c, Services& s) {
+    const bool converting = (s.rvc.connected && s.rvc.info.value("serverAudioStated", 0) == 1) || (s.live.connected && s.live.info.value("running", false));
+    ImGui::TextDisabled("변환 방식"); ImGui::BeginDisabled(converting);
+    for (auto [id, key, label] : std::array<std::array<const char*,3>,2>{{{{"live","voice.engine.live","실시간 변환기"}},{{"rvc","voice.engine.rvc","w-okada RVC"}}}}) {
+        const bool selected = c.voiceEngine == id; ImGui::PushStyleColor(ImGuiCol_Button, selected ? colors(c.night).lime : colors(c.night).surface); ImGui::PushStyleColor(ImGuiCol_Text, selected ? ImVec4(.08f,.12f,.06f,1) : colors(c.night).soft);
+        if (action(key, label, {170,34})) { c.voiceEngine = id; s.save(); }
+        ImGui::PopStyleColor(2); ImGui::SameLine();
+    }
+    ImGui::NewLine(); ImGui::EndDisabled(); gap(14);
+    if (c.voiceEngine == "live") livePanel(c, s); else rvcPanel(c, s);
+}
+void Ui::livePanel(Config& c, Services& s) {
+    const auto p = colors(c.night); auto& info = s.live.info;
+    const bool active = s.live.connected && info.value("running", false);
+    if (!ImGui::IsAnyItemActive()) s.pollLive();
+    ImGui::TextUnformatted("실시간 변환기"); gap(8);
+    ImGui::BeginDisabled(active); field("변환기 주소", c.liveUrl); ImGui::EndDisabled();
+    if (action("live.connect",s.liveBusy&&!s.live.connected?"처리 중":s.live.connected?"상태 갱신":"변환기 연결",{-1,36},!s.liveBusy&&serviceUrlValid(c.liveUrl),"주소를 확인하거나 이전 요청이 끝날 때까지 기다려 주세요.",true)) s.connectLive();
+    gap(8); status(s.live.connected ? (active ? "변환 중" : "연결됨") : s.liveStarting() ? "변환기 켜는 중" : "변환기 연결 전", s.live.connected, p);
+    if (s.live.connected) { muted(info.value("status", "")); if (active) muted("예상 지연 약 " + std::to_string(info.value("latency_ms", 0)) + "ms"); }
+    else {
+        gap(8); muted(c.liveLauncher.empty() ? "변환기를 켜는 실행 파일을 한 번 골라 두면 여기서 바로 켤 수 있어요." : c.liveLauncher);
+        if (action("live.pick","실행 파일 고르기",{-1,32})) { auto file = platform::pickFile("변환기 실행 파일 선택", {launcherExtension}); if (!file.empty()) { c.liveLauncher = file; s.save(); } }
+        if (action("live.launch",s.liveStarting()?"켜는 중":"변환기 켜기",{-1,34},!c.liveLauncher.empty()&&!s.liveStarting(),"실행 파일을 먼저 골라 주세요.")) s.launchLive();
+    }
+    section("오디오 경로");
+    ImGui::BeginDisabled(!s.live.connected || active || s.liveBusy);
+    for (auto [key, title, listKey] : std::array<std::array<const char*,3>,3>{{{{"input","입력 마이크","input"}},{{"output","변환된 소리 출력","output"}},{{"monitor","내 귀로 듣기","output"}}}}) {
+        const bool optional = std::string(key) == "monitor";
+        // 두 번째 출력은 변환기가 지원할 때만 보인다
+        if (optional && !info.contains(key)) continue;
+        const int selected = info.value(key, -1); std::string name = optional ? "끄기" : "장치 선택";
+        auto devices = info.value("devices", Json::object()).value(listKey, Json::array()); if (!devices.is_array()) devices = Json::array();
+        for (const auto& device : devices) if (device.value("index", -2) == selected) name = device.value("name", "장치");
+        ImGui::TextDisabled("%s", title); ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo((std::string("##live-") + key).c_str(), name.c_str())) { if (optional && ImGui::Selectable("끄기", selected == -1)) s.liveCall("/device", {{key, -1}}); for (const auto& device : devices) if (ImGui::Selectable(device.value("name", "장치").c_str(), selected == device.value("index", -2))) s.liveCall("/device", {{key, device.value("index", -1)}}); ImGui::EndCombo(); }
+        gap(7);
+    }
+    ImGui::EndDisabled();
+    muted("스피커로 들으면 소리가 마이크로 되돌아가요. 방송·통화에 보낼 때는 가상 오디오 장치를 출력으로, 헤드폰을 「내 귀로 듣기」로 골라 주세요.");
+    if (action("live.driver",audioDriverLabel,{-1,32})) platform::openUrl(audioDriverUrl);
+    section("목소리 조절");
+    ImGui::BeginDisabled(!s.live.connected);
+    for (const auto& knob : info.value("sliders", Json::array())) {
+        if (!knob.is_object() || !knob.contains("key")) continue;
+        const std::string key = knob.value("key", ""), unit = knob.value("unit", ""), hint = knob.value("hint", "");
+        const float step = knob.value("step", 1.f); float value = info["knobs"].value(key, 0.f);
+        const bool commit = slider((knob.value("label", key) + (unit.empty() ? "" : " (" + unit + ")")).c_str(), &value, knob.value("min", 0.f), knob.value("max", 1.f), step >= 1 ? "%.0f" : step >= .05f ? "%.2f" : "%.3f");
+        info["knobs"][key] = value; if (commit) s.liveCall("/set", {{key, value}});
+        if (!hint.empty()) { ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 8); muted(hint); gap(8); }
+    }
+    if (action("live.recalibrate","내 목소리 높이 다시 재기",{-1,32},s.live.connected&&!s.liveBusy,"변환기를 먼저 연결해 주세요.")) s.liveCall("/recalibrate");
+    if (action("live.reset","처음 값으로",{-1,32},s.live.connected&&!s.liveBusy,"변환기를 먼저 연결해 주세요.")) s.liveCall("/reset");
+    ImGui::EndDisabled();
+}
+void Ui::rvcPanel(Config& c, Services& s) {
     const auto p = colors(c.night); auto& info = s.rvc.info;
     bool active = s.rvc.connected && info.value("serverAudioStated", 0) == 1;
     ImGui::TextUnformatted("w-okada Voice Changer"); gap(8);
@@ -174,7 +280,7 @@ void Ui::voicePanel(Config& c, Services& s) {
     if (ImGui::BeginCombo("##chunk-size", std::to_string(info.value("serverReadChunkSize", 256)).c_str())) { for (int value : {128,256,512,1024}) if (ImGui::Selectable(std::to_string(value).c_str())) s.setRvc("serverReadChunkSize", value); ImGui::EndCombo(); }
     ImGui::EndDisabled(); gap(12);
     muted("RVC 출력과 OBS 마이크에 같은 가상 오디오 장치를 선택해 주세요.");
-    if (action("rvc.driver","Mac 가상 오디오 · BlackHole",{-1,32})) platform::openUrl("https://existential.audio/blackhole/");
+    if (action("rvc.driver",audioDriverLabel,{-1,32})) platform::openUrl(audioDriverUrl);
 }
 void Ui::agentPanel(Config& c, Services& s) {
     auto p = colors(c.night);
@@ -247,13 +353,6 @@ void Ui::draw(Config& c,Services& s,Avatar* avatar,Avatar::Target& target,platfo
     const bool streamingPending=s.obsPending("StartStream")||s.obsPending("StopStream");
     const bool recordingPending=s.obsPending("StartRecord")||s.obsPending("StopRecord");
     const char* title=page==Page::Studio?"방송 작업실":page==Page::Models?"모델":page==Page::Tracking?"얼굴 추적":page==Page::Voice?"목소리":page==Page::Agent?"파트너":"OBS 연결";
-    auto uploadTexture=[](GLuint& texture,const platform::Image& image) {
-        if (image.rgba.empty()) return;
-        if (!texture) glGenTextures(1,&texture); glBindTexture(GL_TEXTURE_2D,texture);
-        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,image.width,image.height,0,GL_RGBA,GL_UNSIGNED_BYTE,image.rgba.data());
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE); glBindTexture(GL_TEXTURE_2D,0);
-    };
     if (!logoTexture_) uploadTexture(logoTexture_,platform::loadImage((fs::path(platform::resources())/"StudioMark.png").string(),128));
     auto picture=[&](ImVec2 pos,ImVec2 dimensions,bool pointer) {
         auto* draw=ImGui::GetWindowDrawList(); const ImVec2 end{pos.x+dimensions.x,pos.y+dimensions.y};
@@ -351,6 +450,7 @@ void Ui::draw(Config& c,Services& s,Avatar* avatar,Avatar::Target& target,platfo
         if (action("model.import",s.importBusy?"가져오는 중":"모델 가져오기",{-1,36},!s.importBusy,"이전 모델을 가져오고 있어요.",true)) {auto path=platform::pickFile("Live2D 모델 가져오기",{"json","zip"});if(!path.empty())s.importAvatar(path);}
         gap(17);
         for (auto& model:c.models) if (row((model.name+"##"+model.id).c_str(),c.modelId==model.id,40)) {c.modelId=model.id;reload=true;s.save();}
+        shopPanel(c,s);
         section("지원 파일");muted("model3.json 또는 모델 전체가 든 ZIP"); ImGui::End();
         panel("model-preview",{side+library,header},{workspace-library,size.y-header-footer},true);
         if (hasModel) {ImGui::TextUnformatted(c.selected()->name.c_str());gap(12);previewSize={ImGui::GetContentRegionAvail().x,std::max(300.f,size.y-220)};picture(ImGui::GetCursorScreenPos(),previewSize,false);gap(8);muted(fs::path(c.selected()->path).filename().string());} else muted("모델을 가져와 주세요.");ImGui::End();
@@ -381,9 +481,15 @@ void Ui::draw(Config& c,Services& s,Avatar* avatar,Avatar::Target& target,platfo
     } else if (page==Page::Voice) {
         panel("voice",{side,header},{workspace,size.y-header-footer-80},true);ImGui::SetNextItemWidth(-1);ImGui::BeginChild("voice-width",{std::min(760.f,workspace-44),0},ImGuiChildFlags_None);voicePanel(c,s);ImGui::EndChild();ImGui::End();
         panel("voice-transport",{side,size.y-footer-80},{workspace,80},false);
-        const bool active=s.rvc.connected&&s.rvc.info.value("serverAudioStated",0)==1;
-        if (action("rvc.convert",s.rvcBusy?"처리 중":active?"음성 변환 중지":"음성 변환 시작",{200,38},!s.rvcBusy&&(active||s.rvcReady()),"서버·RVC 모델·입력·출력 장치를 모두 선택해 주세요.",true)) {if(active)s.setRvc("serverAudioStated",0);else s.startRvc();}
-        ImGui::SameLine();ImGui::TextDisabled("%s",active?"선택한 오디오 장치로 변환 중":s.rvcReady()?"변환 준비 완료":"서버·음성 모델·오디오 장치를 먼저 선택해 주세요.");ImGui::End();
+        if (c.voiceEngine=="live") {
+            const bool active=s.live.connected&&s.live.info.value("running",false);
+            if (action("live.convert",active?"음성 변환 중지":"음성 변환 시작",{200,38},s.live.connected&&!s.liveBusy,"변환기를 먼저 연결해 주세요.",true)) s.liveCall(active?"/stop":"/start");
+            ImGui::SameLine();ImGui::TextDisabled("%s",active?"선택한 오디오 장치로 변환 중":s.live.connected?"변환 준비 완료":"변환기를 먼저 켜고 연결해 주세요.");ImGui::End();
+        } else {
+            const bool active=s.rvc.connected&&s.rvc.info.value("serverAudioStated",0)==1;
+            if (action("rvc.convert",s.rvcBusy?"처리 중":active?"음성 변환 중지":"음성 변환 시작",{200,38},!s.rvcBusy&&(active||s.rvcReady()),"서버·RVC 모델·입력·출력 장치를 모두 선택해 주세요.",true)) {if(active)s.setRvc("serverAudioStated",0);else s.startRvc();}
+            ImGui::SameLine();ImGui::TextDisabled("%s",active?"선택한 오디오 장치로 변환 중":s.rvcReady()?"변환 준비 완료":"서버·음성 모델·오디오 장치를 먼저 선택해 주세요.");ImGui::End();
+        }
     } else if (page==Page::Agent) {
         const float settings=330;
         panel("agent-settings",{side,header},{settings,size.y-header-footer},true);agentPanel(c,s);ImGui::End();

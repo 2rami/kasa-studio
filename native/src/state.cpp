@@ -2,7 +2,9 @@
 #include "platform.hpp"
 #include <archive.h>
 #include <archive_entry.h>
+#include <string_view>
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <fstream>
 #include <set>
@@ -18,13 +20,44 @@ Json readJson(const fs::path& file) {
 bool safeRelative(const std::string& name) {
     if (name.empty() || name.size() > 500 || name.find('\\') != name.npos || name.find(':') != name.npos || name.find('\0') != name.npos) return false;
     fs::path path(name);
-    if (path.is_absolute()) return false;
+    // Windows에서는 "/etc"처럼 드라이브 없는 루트 경로가 is_absolute()로 걸러지지 않는다.
+    if (path.has_root_path()) return false;
     for (const auto& part : path) if (part == "..") return false;
     return true;
 }
 bool serviceUrlValid(const std::string& url, bool websocket) {
     const bool prefix = websocket ? (url.starts_with("ws://") || url.starts_with("wss://")) : (url.starts_with("http://") || url.starts_with("https://"));
     return prefix && url.size() < 2000 && url.find('@') == url.npos && url.find_first_of("\r\n\t ") == url.npos && url.find("://") + 3 < url.size();
+}
+std::optional<PurchaseLink> parsePurchaseLink(const std::string& raw) {
+    const auto first = raw.find_first_not_of(" \t\r\n"), last = raw.find_last_not_of(" \t\r\n");
+    if (first == raw.npos) return {};
+    const auto text = raw.substr(first, last - first + 1);
+    const auto scheme = text.find("://");
+    const auto pathStart = scheme == text.npos ? text.npos : text.find('/', scheme + 3);
+    const auto queryStart = pathStart == text.npos ? text.npos : text.find('?', pathStart);
+    if (queryStart == text.npos) return {};
+    PurchaseLink link{text.substr(0, pathStart), "", ""};
+    const auto path = text.substr(pathStart, queryStart - pathStart);
+    if (!serviceUrlValid(link.origin) || (path != "/order.html" && path != "/order")) return {};
+    auto query = text.substr(queryStart + 1);
+    query = query.substr(0, query.find('#'));
+    for (size_t at = 0; at <= query.size();) {
+        const auto end = std::min(query.find('&', at), query.size());
+        const auto part = query.substr(at, end - at);
+        if (const auto eq = part.find('='); eq != part.npos) {
+            if (part.substr(0, eq) == "no") link.no = part.substr(eq + 1);
+            else if (part.substr(0, eq) == "key") link.key = part.substr(eq + 1);
+        }
+        at = end + 1;
+    }
+    // 주문번호·열쇠는 상점이 만드는 글자(영숫자·-·_)뿐이다 — 그 밖의 글자가 있으면 주소에 이어 붙이지 않는다
+    const auto plain = [](const std::string& v, size_t min, size_t max, bool underscore) {
+        return v.size() >= min && v.size() <= max && std::all_of(v.begin(), v.end(), [&](unsigned char ch) { return std::isalnum(ch) || ch == '-' || (underscore && ch == '_'); });
+    };
+    std::transform(link.no.begin(), link.no.end(), link.no.begin(), [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+    if (!plain(link.no, 6, 32, false) || !plain(link.key, 16, 64, true)) return {};
+    return link;
 }
 static std::vector<std::string> references(const Json& model) {
     const auto& refs = model.at("FileReferences");
@@ -44,12 +77,30 @@ ModelInfo inspectModel(const fs::path& file, const std::string& id, const std::s
     for (const auto& ref : references(data)) {
         if (!safeRelative(ref)) throw std::runtime_error("모델에 허용되지 않는 참조 경로가 있어요.");
         auto target = fs::weakly_canonical(root / ref);
-        if (!target.string().starts_with(root.string() + "/") || !fs::is_regular_file(target)) throw std::runtime_error("참조 파일이 없어요: " + ref);
+        if (!target.string().starts_with((root / "").string()) || !fs::is_regular_file(target)) throw std::runtime_error("참조 파일이 없어요: " + ref);
     }
     ModelInfo result { id.empty() ? platform::randomToken().substr(0, 16) : id, name.empty() ? file.filename().string().substr(0, file.filename().string().size() - 12) : name, fs::absolute(file).string(), {}, {} };
     for (const auto& item : data["FileReferences"].value("Expressions", Json::array())) result.expressions.push_back(item.at("Name").get<std::string>());
     if (data["FileReferences"].contains("Motions")) for (const auto& [group, list] : data["FileReferences"]["Motions"].items()) result.motions.push_back(group);
     return result;
+}
+namespace {
+bool validUtf8(std::string_view text) {
+    for (size_t i = 0; i < text.size();) {
+        const auto lead = static_cast<unsigned char>(text[i]);
+        const size_t length = lead < 0x80 ? 1 : (lead >> 5) == 6 ? 2 : (lead >> 4) == 14 ? 3 : (lead >> 3) == 30 ? 4 : 0;
+        if (!length || i + length > text.size()) return false;
+        for (size_t j = 1; j < length; ++j) if ((static_cast<unsigned char>(text[i + j]) & 0xC0) != 0x80) return false;
+        i += length;
+    }
+    return true;
+}
+std::string entryName(struct archive_entry* entry) {
+    // 맥 압축 도구는 UTF-8 플래그 없이 UTF-8 이름을 넣는데, Windows libarchive는 C 로캘에서 이를 Latin-1로 보고 두 번 인코딩한다.
+    if (const char* raw = archive_entry_pathname(entry); raw && validUtf8(raw)) return raw;
+    if (const char* converted = archive_entry_pathname_utf8(entry)) return converted;
+    throw std::runtime_error("ZIP 항목 이름을 읽을 수 없어요.");
+}
 }
 ModelInfo importModel(const fs::path& source, const fs::path& dataDirectory) {
     if (source.extension() != ".zip") return inspectModel(source);
@@ -58,13 +109,18 @@ ModelInfo importModel(const fs::path& source, const fs::path& dataDirectory) {
     fs::create_directories(target);
     auto* reader = archive_read_new();
     archive_read_support_format_zip(reader); archive_read_support_filter_all(reader);
-    if (archive_read_open_filename(reader, source.c_str(), 65536) != ARCHIVE_OK) { archive_read_free(reader); fs::remove_all(target); throw std::runtime_error("ZIP을 열 수 없어요."); }
+#ifdef _WIN32
+    const auto opened = archive_read_open_filename_w(reader, source.c_str(), 65536);
+#else
+    const auto opened = archive_read_open_filename(reader, source.c_str(), 65536);
+#endif
+    if (opened != ARCHIVE_OK) { archive_read_free(reader); fs::remove_all(target); throw std::runtime_error("ZIP을 열 수 없어요."); }
     try {
         struct archive_entry* entry;
         uint64_t total = 0; int count = 0, status;
         std::vector<fs::path> manifests;
         while ((status = archive_read_next_header(reader, &entry)) == ARCHIVE_OK) {
-            const std::string name = archive_entry_pathname(entry);
+            const std::string name = entryName(entry);
             if (name.starts_with("__MACOSX/") || name.find("/.DS_Store") != name.npos) { archive_read_data_skip(reader); continue; }
             if (!safeRelative(name) || archive_entry_symlink(entry) || archive_entry_hardlink(entry)) throw std::runtime_error("ZIP에 허용되지 않는 경로가 있어요.");
             if (++count > 4096) throw std::runtime_error("ZIP 파일이 너무 많아요.");
@@ -97,7 +153,7 @@ Json Config::json() const {
     return {{"version", 4}, {"theme", night ? "night" : "personal"}, {"onboarded", onboarded}, {"mode", mode}, {"modelId", modelId},
         {"avatar", {{"scale", avatar.scale}, {"x", avatar.x}, {"y", avatar.y}, {"maxTexture", avatar.maxTexture}, {"fps", avatar.fps}, {"gaze", avatar.gaze}, {"background", avatar.background}}},
         {"tracking", {{"source",tracking.source},{"deviceId",tracking.deviceId},{"lipInput",tracking.lipInput},{"mirror",tracking.mirror},{"smoothing",tracking.smoothing},{"sensitivity",tracking.sensitivity},{"port",tracking.port},{"phoneAutoConnect",tracking.phoneAutoConnect}}},
-        {"obsUrl", obsUrl}, {"rvcUrl", rvcUrl}, {"agent", {{"endpoint", agentUrl}, {"model", agentModel}, {"name", agentName}, {"prompt", agentPrompt}, {"speak", speech}}}, {"models", library}};
+        {"obsUrl", obsUrl}, {"rvcUrl", rvcUrl}, {"voice", {{"engine", voiceEngine}, {"liveUrl", liveUrl}, {"liveLauncher", liveLauncher}}}, {"shopUrl", shopUrl}, {"agent", {{"endpoint", agentUrl}, {"model", agentModel}, {"name", agentName}, {"prompt", agentPrompt}, {"speak", speech}}}, {"models", library}};
 }
 void Config::load(const fs::path& folder, const fs::path& resources) {
     directory = folder; fs::create_directories(directory);
@@ -113,13 +169,16 @@ void Config::load(const fs::path& folder, const fs::path& resources) {
         avatar.fps = a.value("fps", 30) == 60 ? 60 : 30;
         avatar.gaze = a.value("gaze", true); avatar.background = a.value("background", "studio");
         const auto track=data.value("tracking",Json::object());
-        tracking.source=track.value("source","webcam"); if (tracking.source!="iphone") tracking.source="webcam";
+        tracking.source=track.value("source",tracking.source); if (tracking.source!="iphone") tracking.source="webcam";
         tracking.deviceId=track.value("deviceId",""); tracking.lipInput=track.value("lipInput","auto"); if (tracking.lipInput!="face" && tracking.lipInput!="microphone") tracking.lipInput="auto";
         tracking.mirror=track.value("mirror",true); tracking.smoothing=std::clamp(track.value("smoothing",.07f),.015f,.3f); tracking.sensitivity=std::clamp(track.value("sensitivity",2.f),.3f,4.f);
         if(data.value("version",3)<4&&tracking.sensitivity==1.f)tracking.sensitivity=2.f;
         tracking.port=std::clamp(track.value("port",4782),1024,65535);
         tracking.phoneAutoConnect=track.value("phoneAutoConnect",true);
         obsUrl = data.value("obsUrl", obsUrl); rvcUrl = data.value("rvcUrl", rvcUrl);
+        const auto voice = data.value("voice", Json::object());
+        voiceEngine = voice.value("engine", "rvc") == "live" ? "live" : "rvc"; liveUrl = voice.value("liveUrl", liveUrl); liveLauncher = voice.value("liveLauncher", "");
+        shopUrl = data.value("shopUrl", shopUrl); if (!serviceUrlValid(shopUrl)) shopUrl = defaultShopUrl;
         const auto agent = data.value("agent", Json::object());
         agentUrl = agent.value("endpoint", agentUrl); agentModel = agent.value("model", ""); agentName = agent.value("name", agentName); agentPrompt = agent.value("prompt", agentPrompt); speech = agent.value("speak", false);
         for (const auto& item : data.value("models", Json::array())) {

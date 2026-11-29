@@ -9,7 +9,7 @@ struct ReceiverPairing {
     var key = ""
     var name = "등록한 PC"
     var remoteAvailable: Bool { room.count == 32 && key.count == 64 }
-    static let relay = URL(string: "wss://face.debimarlene.com/socket")!
+    static let relay = URL(string: "wss://face.kasa.page/socket")!
     init() {}
     init?(url: URL) {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false), components.scheme == "kasaface", components.host == "connect" else { return nil }

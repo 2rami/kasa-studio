@@ -18,7 +18,7 @@ def render(name, *extra, frames=18, settings=None):
     command = [str(app), "--headless", "--frames", str(frames), "--snapshot", str(directory / "screen.png"), "--report", str(directory / "report.json"), *extra]
     with (directory / "run.log").open("w") as log:
         subprocess.run(command, env=environment, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=45)
-    report = json.loads((directory / "report.json").read_text())
+    report = json.loads((directory / "report.json").read_text(encoding="utf-8"))
     assert not report["mainVisible"] and not report["petVisible"]
     assert report["glError"] == report["avatarGlError"] == report["uiGlError"] == 0
     actions = report["ui"]
@@ -40,7 +40,8 @@ for page, expected in [("models", 1), ("tracking", 2), ("voice", 3), ("agent", 4
         assert buttons["model.import"]["enabled"]
     if page == "tracking":
         assert not buttons["tracking.calibrate"]["enabled"]
-        assert not buttons["tracking.toggle"]["enabled"]
+        # Windows판의 기본 얼굴 입력은 아이폰이라 장치 목록 없이도 연결 대기를 시작할 수 있다.
+        assert buttons["tracking.toggle"]["enabled"] == (sys.platform == "win32")
     if page == "voice":
         assert buttons["rvc.connect"]["enabled"]
         assert not buttons["rvc.import"]["enabled"]
@@ -49,7 +50,14 @@ for page, expected in [("models", 1), ("tracking", 2), ("voice", 3), ("agent", 4
     if page == "agent":
         assert not buttons["agent.send"]["enabled"]
 
+_, buttons = render("voice-live", "--page", "voice", settings={"version": 4, "voice": {"engine": "live"}})
+assert buttons["live.connect"]["enabled"]
+assert not buttons["live.launch"]["enabled"] and not buttons["live.convert"]["enabled"]
+assert "rvc.connect" not in buttons and "rvc.convert" not in buttons
+
 invalid = {"version": 3, "obsUrl": "invalid", "rvcUrl": "invalid", "agent": {"endpoint": "invalid"}}
+_, buttons = render("invalid-live", "--page", "voice", settings={"version": 4, "voice": {"engine": "live", "liveUrl": "invalid"}})
+assert not buttons["live.connect"]["enabled"]
 for page, identifier in [("connections", "obs.connect"), ("voice", "rvc.connect"), ("agent", "agent.probe")]:
     _, buttons = render("invalid-" + page, "--page", page, settings=invalid)
     assert not buttons[identifier]["enabled"]
