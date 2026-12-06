@@ -189,6 +189,11 @@ bool launch(const std::string& file) {
         return [task launchAndReturnError:nil];
     }
 }
+void requestMicrophone(std::function<void(bool)> done) {
+    const auto permission = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+    if (permission == AVAuthorizationStatusNotDetermined) [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) { done(granted); }];
+    else done(permission == AVAuthorizationStatusAuthorized);
+}
 std::string sha256Base64(const std::string& text) {
     unsigned char digest[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(text.data(), static_cast<CC_LONG>(text.size()), digest);
     @autoreleasepool { return [[NSData dataWithBytes:digest length:sizeof(digest)] base64EncodedStringWithOptions:0].UTF8String; }
@@ -288,10 +293,7 @@ Microphone::~Microphone() { stop(); }
 void Microphone::start() {
     impl_->requested = true; { std::lock_guard lock(impl_->mutex); impl_->failure.clear(); }
     auto state = impl_;
-    auto permission = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
-    if (permission == AVAuthorizationStatusAuthorized) state->begin();
-    else if (permission == AVAuthorizationStatusNotDetermined) [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) { dispatch_async(dispatch_get_main_queue(), ^{ if (granted) state->begin(); else { std::lock_guard lock(state->mutex); state->failure = "시스템 설정에서 마이크 접근을 허용해 주세요."; } }); }];
-    else { std::lock_guard lock(state->mutex); state->failure = "시스템 설정에서 마이크 접근을 허용해 주세요."; }
+    requestMicrophone([state](bool granted) { dispatch_async(dispatch_get_main_queue(), ^{ if (granted) state->begin(); else { std::lock_guard lock(state->mutex); state->failure = "시스템 설정에서 마이크 접근을 허용해 주세요."; } }); });
 }
 void Microphone::stop() { impl_->requested = false; if (impl_->engine) { [impl_->engine stop]; [impl_->engine.inputNode removeTapOnBus:0]; impl_->engine = nil; } impl_->running = false; impl_->rms = 0; }
 bool Microphone::active() const { return impl_->running; }

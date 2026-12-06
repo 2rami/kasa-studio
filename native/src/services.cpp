@@ -92,6 +92,11 @@ void Services::update() {
             if (type == "signal") setSignal(item.at("data"));
             else if (type == "obs" && item.value("generation", -1) == generation_) receiveObs(item.at("data"));
             else if (type == "obs_error" && item.value("generation", -1) == generation_) { disconnectObs(); obs.error = item.value("error", "OBS 연결이 끊겼어요."); error = obs.error; }
+            else if (type == "microphone") {
+                --busy; liveBusy = false; auto next = std::move(afterMicrophone_); afterMicrophone_ = {};
+                if (!item.value("granted", false)) error = "시스템 설정에서 Kasa Studio의 마이크 접근을 허용해 주세요. 허용 전에는 변환기에 소리가 들어가지 않아요.";
+                else if (next) next();
+            }
             else if (type == "job") {
                 --busy; auto found = completions_.find(item.at("id").get<int>());
                 if (found == completions_.end()) continue;
@@ -247,15 +252,32 @@ void Services::connectLive() {
 }
 bool Services::liveStarting() const { return now() < liveStartDeadline_; }
 void Services::pollLive() { if (!liveBusy && !livePolling_ && now() - livePolled_ >= 1 && (live.connected || liveStarting())) refreshLive(true); }
+void Services::withMicrophone(std::function<void()> next) {
+    ++busy; liveBusy = true; afterMicrophone_ = std::move(next);
+    askMicrophone([inbox = inbox_](bool granted) { inbox->push({{"type", "microphone"}, {"granted", granted}}); });
+}
 void Services::launchLive() {
-    if (live.connected || liveStarting()) return;
+    if (live.connected || liveStarting() || liveBusy) return;
     if (config_.liveLauncher.empty() || !fs::is_regular_file(fs::path(config_.liveLauncher))) { error = "변환기 실행 파일을 먼저 골라 주세요."; return; }
-    if (!platform::launch(config_.liveLauncher)) { error = "변환기를 켜지 못했어요."; return; }
-    save(); liveStartDeadline_ = now() + 40; log("변환기를 켜는 중이에요.");
+    withMicrophone([this] {
+        if (!platform::launch(config_.liveLauncher)) { error = "변환기를 켜지 못했어요."; return; }
+        launchedLive_ = true; save(); liveStartDeadline_ = now() + 40; log("변환기를 켜는 중이에요.");
+    });
 }
 void Services::liveCall(const std::string& path, const Json& body) {
     if (liveBusy) return;
     if (!live.connected) { error = "변환기를 먼저 연결해 주세요."; return; }
+    // 변환기는 /start 때 마이크를 열고, 이 앱이 띄운 것이면 macOS가 그 접근을 이 앱의 권한으로 판단한다.
+    if (path == "/start") withMicrophone([this, body] { sendLive("/start", body); });
+    else sendLive(path, body);
+}
+void Services::releaseLive() {
+    if (!launchedLive_ && !(live.connected && live.info.value("running", false))) return;
+    // 이 앱이 띄운 것은 프로세스째 끈다. 남겨 두면 다음 실행이 새로 띄우지 않고 이전 앱의 권한으로 돌던 것에 붙는다.
+    platform::request(base(config_.liveUrl) + (launchedLive_ ? "/quit" : "/stop"), "POST", "{}", {{"Content-Type", "application/json"}}, 2);
+}
+void Services::sendLive(const std::string& path, const Json& body) {
+    if (!live.connected) return;
     const auto url = config_.liveUrl; liveBusy=true;
     enqueue([url, path, body] { return liveInfo(httpJson(base(url) + path, "POST", body.dump(), {{"Content-Type", "application/json"}}, 10)); },
         [this, path](Json result) { liveBusy=false; live.info = result; if (path == "/start") log("음성 변환을 시작했어요."); if (path == "/stop") log("음성 변환을 중지했어요."); },

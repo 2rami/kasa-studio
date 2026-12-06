@@ -194,7 +194,7 @@ int run(const Options& options) {
             const double interval=1.0/config.avatar.fps;
             const double wait=interval-(now()-begin); if (wait>0) glfwWaitEventsTimeout(wait);
         }
-        tracker.stop(); microphone.stop(); platform::stopSpeech(); if (!options.headless) config.save();
+        tracker.stop(); microphone.stop(); platform::stopSpeech(); if (!options.headless) { services.releaseLive(); config.save(); }
         if (!options.headless) platform::removeMenu();
         glfwMakeContextCurrent(window); avatar.reset();
         ImGui_ImplOpenGL2_Shutdown(); ImGui_ImplGlfw_Shutdown(); ImGui::DestroyContext();

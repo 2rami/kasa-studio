@@ -358,6 +358,8 @@ bool launch(const std::string& file) {
     if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, nullptr, nullptr, &startup, &process)) return false;
     CloseHandle(process.hThread); CloseHandle(process.hProcess); return true;
 }
+// Windows의 마이크 허용은 띄운 앱별이 아니라 데스크톱 앱 전체 스위치라 여기서 물을 것이 없다.
+void requestMicrophone(std::function<void(bool)> done) { done(true); }
 std::string sha256Base64(const std::string& text) {
     BCRYPT_ALG_HANDLE algorithm = nullptr; BCRYPT_HASH_HANDLE hash = nullptr; unsigned char digest[32] = {};
     bool ok = BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0));

@@ -51,6 +51,10 @@ public:
     void launchLive();
     bool liveStarting() const;
     void liveCall(const std::string& path, const Json& body = Json::object());
+    // 앱을 꺼도 변환기는 따로 남아 소리를 계속 내보내므로 끄기 전에 부른다.
+    void releaseLive();
+    // 시험은 시스템 권한 창 대신 이것을 바꿔 끼운다.
+    std::function<void(std::function<void(bool)>)> askMicrophone = platform::requestMicrophone;
     void probeAgent();
     void chat(const std::string& text);
     void setSignal(const Json& value);
@@ -84,6 +88,9 @@ private:
     void enqueue(std::function<Json()> work, std::function<void(Json)> done, std::function<void()> failed = {});
     void receiveObs(const Json& packet);
     void refreshLive(bool background);
-    bool livePolling_ = false;
+    void sendLive(const std::string& path, const Json& body);
+    void withMicrophone(std::function<void()> next);
+    bool livePolling_ = false, launchedLive_ = false;
+    std::function<void()> afterMicrophone_;
 };
 }

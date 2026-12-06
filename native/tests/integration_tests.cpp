@@ -55,12 +55,12 @@ int main() {
             }
         }, [](const std::vector<std::string>&) { return std::string("obswebsocket.json"); });
         Json liveState = {{"engine","kasa-live"},{"running",false},{"status","멈춤"},{"latency_ms",0},{"knobs",{{"semitones",0.0}}},{"sliders",Json::array({{{"key","semitones"},{"label","음높이"},{"min",-12},{"max",12},{"step",0.5},{"unit","반음"},{"hint",""}}})},{"devices",{{"input",Json::array({{{"index",1},{"name","마이크"}}})},{"output",Json::array({{{"index",4},{"name","헤드폰"}}})}}},{"input",1},{"output",4},{"monitor",-1}};
-        std::atomic<bool> liveUp{false};
+        std::atomic<bool> liveUp{false}; std::atomic<int> liveQuits{0};
         peer.server.Get("/live/state", [&](const auto&,auto& response) { if (!liveUp) { response.status=503; return; } std::lock_guard lock(mutex); response.set_content(liveState.dump(),"application/json"); });
-        peer.server.Post(R"(/live/(set|device|start|stop))", [&](const auto& request,auto& response) {
+        peer.server.Post(R"(/live/(set|device|start|stop|quit))", [&](const auto& request,auto& response) {
             std::lock_guard lock(mutex); const std::string verb=request.matches[1]; const auto body=Json::parse(request.body);
             if (verb=="start"&&liveState["output"]==9) { response.set_content("{\"status\":\"ERROR\",\"msg\":\"장치를 열 수 없어요.\"}","application/json"); return; }
-            if (verb=="set") liveState["knobs"].update(body); else if (verb=="device") liveState.update(body); else liveState["running"]=verb=="start";
+            if (verb=="quit") ++liveQuits; if (verb=="set") liveState["knobs"].update(body); else if (verb=="device") liveState.update(body); else liveState["running"]=verb=="start";
             response.set_content(liveState.dump(),"application/json");
         });
         peer.server.Get("/info", [&](const auto&,auto& response) { response.set_content(info.dump(),"application/json"); });
@@ -113,17 +113,29 @@ int main() {
             assert(loaded); assert((chunks==std::vector<std::string>{"voice.pth_0","voice.pth_1","voice.index_0"}));
             const auto settle=[&]{ const double deadline=now()+10; do { services.update(); std::this_thread::sleep_for(std::chrono::milliseconds(5)); } while (services.busy>0&&now()<deadline); };
             config.liveUrl=peer.url()+"/live";
+            bool micAllowed=true; int micAsked=0; services.askMicrophone=[&](std::function<void(bool)> done) { ++micAsked; done(micAllowed); };
             services.liveCall("/start"); assert(!services.error.empty()&&!services.liveBusy); services.error.clear();
             services.connectLive(); settle(); assert(!services.live.connected&&!services.error.empty()); services.error.clear();
             services.launchLive(); assert(!services.error.empty()&&!services.liveStarting()); services.error.clear();
             liveUp=true; services.connectLive(); waitFor(services,[&]{return services.busy==0&&services.live.connected;});
             services.liveCall("/set",{{"semitones",2.5}}); waitFor(services,[&]{return services.busy==0;}); assert(services.live.info["knobs"]["semitones"]==2.5);
-            services.liveCall("/start"); waitFor(services,[&]{return services.busy==0;}); assert(services.live.info["running"]==true);
+            services.liveCall("/start"); waitFor(services,[&]{return services.busy==0;}); assert(services.live.info["running"]==true&&micAsked==1);
+            services.releaseLive(); { std::lock_guard lock(mutex); assert(liveState["running"]==false&&liveQuits==0); }
+            micAllowed=false; services.liveCall("/start"); settle(); assert(services.error.find("마이크")!=std::string::npos&&!services.liveBusy); { std::lock_guard lock(mutex); assert(liveState["running"]==false); } services.error.clear(); micAllowed=true;
             services.liveCall("/stop"); waitFor(services,[&]{return services.busy==0;}); assert(services.live.info["running"]==false);
             services.liveCall("/device",{{"monitor",4}}); waitFor(services,[&]{return services.busy==0;}); assert(services.live.info["monitor"]==4);
             services.liveCall("/device",{{"output",9}}); waitFor(services,[&]{return services.busy==0;});
             services.liveCall("/start"); settle(); assert(services.error.find("장치")!=std::string::npos&&services.live.connected&&services.live.info["running"]==false); services.error.clear();
             liveUp=false; std::this_thread::sleep_for(std::chrono::milliseconds(1050)); services.pollLive(); settle(); assert(!services.live.connected); services.error.clear();
+#ifdef _WIN32
+            const auto launcher=directory/"live.cmd"; std::ofstream(launcher)<<"@exit /b 0\r\n";
+#else
+            const auto launcher=directory/"live.sh"; std::ofstream(launcher)<<"exit 0\n";
+#endif
+            config.liveLauncher=launcher.string(); services.releaseLive(); assert(liveQuits==0);
+            micAllowed=false; services.launchLive(); settle(); assert(services.error.find("마이크")!=std::string::npos&&!services.liveStarting()); services.error.clear(); micAllowed=true;
+            services.launchLive(); settle(); assert(services.error.empty()&&services.liveStarting());
+            services.releaseLive(); assert(liveQuits==1);
             services.probeAgent(); waitFor(services,[&]{return services.busy==0;}); assert(config.agentModel=="test-partner");
             services.chat("안녕하세요"); waitFor(services,[&]{return services.busy==0&&!services.chatBusy;}); assert(services.messages.size()==2); assert(services.signal.emotion=="smile"); assert(services.signal.motion=="Nod");
             config.shopUrl=peer.url(); services.loadShop(); waitFor(services,[&]{return services.busy==0&&!services.shopBusy;});

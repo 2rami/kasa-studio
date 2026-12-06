@@ -32,6 +32,9 @@ void copyText(const std::string& text);
 void openUrl(const std::string& url);
 // 스크립트 파일 하나를 창 없이 따로 띄운다. 앱이 꺼져도 그 프로세스는 남는다.
 bool launch(const std::string& file);
+// macOS는 launch로 띄운 자식의 마이크 접근도 이 앱의 권한으로 판단하고, 권한이 없으면 묻지 않고 무음을 준다.
+// done은 시스템 콜백 스레드에서 불릴 수 있다.
+void requestMicrophone(std::function<void(bool)> done);
 std::string sha256Base64(const std::string& text);
 std::string randomToken();
 std::string hostName();
