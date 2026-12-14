@@ -40,7 +40,7 @@ No Live2D model comes with the app. Import your own on the Models screen.
 
 Pick a `.model3.json` or a model ZIP on the **모델** (Models) screen. A `.model3.json` is used in place. A ZIP is copied into the app's model library after KasaStudio checks the model, textures, physics, expressions and motions it references. Paths that leave the model folder and symlinks are rejected, and a ZIP may unpack to 256 MB at most.
 
-The model's expressions and motions appear as buttons under the preview. The Models screen also lists models from the model shop. Paste the download code from a purchase to import it.
+The model's expressions and motions appear as buttons under the preview.
 
 ## OBS
 
@@ -56,7 +56,7 @@ Kasa Face finds the computer on the same Wi-Fi by itself. On another network, re
 
 ## Voice
 
-KasaStudio controls two kinds of voice conversion. One is a [w-okada Voice Changer](https://github.com/w-okada/voice-changer) server for RVC, where it uploads `.pth`, `.onnx` and `.index` files to free slots and sets pitch, devices and other options. The other is a converter running on the same computer that speaks a small HTTP API at `http://127.0.0.1:18765`, described in [native/README.md](native/README.md). Neither the converter nor voice models ship with the app.
+For RVC voice conversion, KasaStudio connects to a [w-okada Voice Changer](https://github.com/w-okada/voice-changer) server that you run yourself. It uploads `.pth`, `.onnx` and `.index` files to free slots and sets pitch, devices and other options. No voice models ship with the app.
 
 Send the converted voice to OBS through a virtual audio device, such as BlackHole on macOS or VB-CABLE on Windows. The microphone button on the tracking screen moves the avatar's mouth with your input level.
 
