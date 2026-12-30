@@ -1,0 +1,10 @@
+{
+  "name": "kasa-face-relay",
+  "main": "index.js",
+  "compatibility_date": "2026-12-01",
+  // 바깥 주소를 갖지 않는다. edge 의 Pages 프로젝트만 바인딩으로 부른다.
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "FaceRelay" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FaceRelay"] }]
+}

@@ -14,6 +14,27 @@ Deployment sources are in `deploy/`. Copy `server.py`, `requirements.txt`, `depl
 
 To remove this service, first restore the saved `/etc/nginx/stream.d/kasa-sni.conf`, validate and reload nginx, then disable the two dedicated units. Keep the gateway and iroh units running.
 
+## Cloudflare version
+
+`cloudflare/` holds the same relay for Cloudflare's free plan. The protocol, limits and close codes match `server.py`, so installed apps need no update.
+
+- `relay/` is a Worker with one Durable Object that holds every room. It has no public address.
+- `edge/` is a Pages project (`kasa-face`) that answers `/health` and passes `/socket` to that object.
+
+Pages is deliberate. Korean carriers reach `workers.dev` and proxied names on a free zone through Hong Kong, Osaka or Los Angeles (45-138 ms to connect), but reach `pages.dev` through Seoul (5-16 ms). Point the custom domain at `kasa-face.pages.dev` with a **DNS only** CNAME; turning the proxy on sends traffic overseas again. Register the domain on the Pages project as well, or it answers 522.
+
+Two behaviors differ from `server.py`. Durable Objects cannot send protocol pings, so both ends get a `{"type":"keepalive"}` message every 20 seconds, which the apps ignore. A seat that has been silent for 10 seconds is handed to a new connection with the same key, so a phone that changed networks is not locked out by its old connection.
+
+```sh
+cd cloudflare
+npm install
+npm run dev
+KASA_FACE_TEST_RELAY_URL=ws://127.0.0.1:8788/socket npm test
+npm run deploy
+```
+
+The free plan allows 100,000 Durable Object requests a day. Twenty incoming messages count as one, so 30 frames a second can run for about 17 hours a day.
+
 ## Verification
 
 ```sh

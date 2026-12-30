@@ -1,0 +1,10 @@
+{
+  // workers.dev 와 프록시를 켠 이름은 국내 통신사에서 홍콩·오사카·미국 지점으로 붙는다.
+  // pages.dev 는 서울 지점으로 붙어서 바깥 문만 Pages 로 둔다. 사용자 도메인의 CNAME 도 프록시를 끈다.
+  "name": "kasa-face",
+  "pages_build_output_dir": "./public",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": {
+    "bindings": [{ "name": "RELAY", "class_name": "FaceRelay", "script_name": "kasa-face-relay" }]
+  }
+}

@@ -13,3 +13,4 @@ prototype/web/public/vendor/
 *.onnx
 *.safetensors
 *.ckpt
+.wrangler/

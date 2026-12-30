@@ -1,0 +1,13 @@
+{
+  "name": "kasa-face-relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cd edge && wrangler pages dev -c wrangler.jsonc -c ../relay/wrangler.jsonc --ip 127.0.0.1 --port 8788",
+    "test": "node --test test.mjs",
+    "deploy": "wrangler deploy -c relay/wrangler.jsonc && cd edge && wrangler pages deploy --branch main"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  }
+}
